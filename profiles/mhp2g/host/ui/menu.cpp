@@ -1,0 +1,2413 @@
+// The in-game menu: Esc, or L3+R3 on a gamepad. It holds every player setting;
+// host settings are saved to settings.ini. It
+// pauses the game, or, as the settings say, stays over the running game.
+
+#include "ui/ui.hpp"
+
+#include "ui/bindings_editor.hpp"
+#include "ui/controllers_screen.hpp"
+#if defined(MHP3RD_CHEATS)
+#include "ui/cheats_screen.hpp"
+#endif
+#include "ui/font_menu.hpp"
+#if defined(MHP3RD_DEBUG_MENU)
+#include "debug/debug_tools.hpp"
+#include "ui/debug_screen.hpp"
+#endif
+#include "ui/input_script.hpp"
+#include "ui/layer.hpp"
+#include "ui/localization.hpp"
+#include "ui/save_screen.hpp"
+#include "ui/texture_pack_screen.hpp"
+#include "ui/text_input.hpp"
+#include "ui/touch_editor.hpp"
+#include "ui/hud_editor.hpp"
+#include "ui/combat_overlay.hpp"
+#include "ui/touch_overlay.hpp"
+#include "ui/widgets.hpp"
+
+#include "adhoc/client.hpp"
+#include "adhoc/discovery.hpp"
+#include "adhoc/session.hpp"
+#include "audio/audio_sink.hpp"
+#include "camera/free_camera.hpp"
+#include "camera/lock_on.hpp"
+#include "gpu/screenshot.hpp"
+#include "gpu/game_hud.hpp"
+#include "gpu/vulkan_renderer.hpp"
+#include "hle/hle_common.hpp"
+#include "input/bindings.hpp"
+#include "install/game_identity.hpp"
+#include "install/installer.hpp"
+#include "install/user_data.hpp"
+#include "kernel/fast_forward.hpp"
+#include "platform/utf8_path.hpp"
+#include "perf/frame_stats.hpp"
+#include "save_data/save_transfer.hpp"
+#include "settings/settings.hpp"
+#include "yakumo_version.hpp"
+#if defined(MHP3RD_ANDROID_APP)
+#include "platform/android_fatal.hpp"
+#endif
+
+#include "imgui.h"
+#include "imgui_internal.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace mhp3rd::ui {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// Seconds the "how to open the menu" hint stays up at start, until the menu
+// has been opened once.
+constexpr double kHintSeconds = 12.0;
+// The longest hunter name the game takes: its name buffer holds 12
+// characters and a terminator.
+constexpr std::size_t kHunterNameLength = 12u;
+// Resolutions the menu offers. MHP3RD_INTERNAL_SCALE goes up to 8, but a
+// setting that runs out of video memory would fail on every start.
+constexpr int kMenuMaxInternalScale = 6;
+
+std::string size_text(std::uint32_t scale) {
+    return std::to_string(480u * scale) + "×" + std::to_string(272u * scale);
+}
+
+// Row options for the setting stored under `key`: when an environment
+// variable decides it for this run, the row is shown but locked.
+RowOptions options_for(const char *key, std::string description) {
+    RowOptions options;
+    options.description = std::move(description);
+    if (const char *variable = settings::overridden_by(key)) {
+        options.disabled = true;
+        options.note = localize("Set by ") + variable;
+    }
+    return options;
+}
+
+float font_gap() {
+    return Layer::get().font_size() * 0.5f;
+}
+
+int cycle(int value, int delta, int count) {
+    return ((value + delta) % count + count) % count;
+}
+
+constexpr const char *kTabs[] = {"Video", "Audio", "Controls", "Network", "System",
+#if defined(MHP3RD_CHEATS)
+    "Cheats",
+#endif
+    "QoL", "Debug"};
+constexpr int kTabCount = static_cast<int>(std::size(kTabs));
+constexpr int kDebugTab = kTabCount - 1;
+
+// Where the menu was when it last closed (#189): its page, how far that page
+// was scrolled and which row had the focus. Opening the menu again goes back
+// there. The page is also kept in settings.ini for the next start; the rest
+// only for this session, as rows come and go between runs.
+struct PagePlace {
+    bool known{};
+    float scroll{};
+    ImGuiID focus{};
+};
+struct MenuPlace {
+    int tab{};
+    std::map<std::string, PagePlace> pages;
+};
+MenuPlace &menu_place() {
+    static MenuPlace place = [] {
+        MenuPlace p;
+        const std::string &saved = settings::current().menu_tab;
+        for (int i = 0; i < kTabCount; ++i)
+            if (!saved.empty() &&
+                std::equal(saved.begin(), saved.end(), kTabs[i], kTabs[i] + std::strlen(kTabs[i]), [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                }))
+                p.tab = i;
+        return p;
+    }();
+    return place;
+}
+
+class Menu {
+public:
+    explicit Menu(bool paused) : paused_(paused), tab_(menu_place().tab) { enable_context_help(true); }
+    ~Menu() {
+        enable_context_help(false);
+        // The page for the next start, in settings.ini, when it changed.
+        std::string name = kTabs[menu_place().tab];
+        std::transform(
+            name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        settings::Settings &s = settings::current();
+        if (s.menu_tab != name) {
+            s.menu_tab = name;
+            settings::save();
+        }
+    }
+    Menu(const Menu &) = delete;
+    Menu &operator=(const Menu &) = delete;
+    // One frame; false once the menu closes.
+    bool frame();
+    [[nodiscard]] bool quit() const noexcept { return quit_; }
+
+private:
+    enum class Confirm { None, Quit, Setup, DeletePreset };
+
+    std::string path() const;
+    std::string previous_path_;
+    void video();
+    void audio();
+    void controls();
+    void preset_rows();
+    void network();
+    void system();
+#if defined(MHP3RD_CHEATS)
+    void cheats_page();
+#endif
+    void qol();
+    bool confirm_dialog();
+
+    gpu::VulkanRenderer &renderer() { return Layer::get().renderer(); }
+
+    bool paused_{}; // the game is paused behind the menu, rather than running
+    int tab_{};
+    bool first_frame_{true};
+    bool close_{};
+    bool quit_{};
+    bool was_editing_{};
+    bool back_{}; // the back button was pressed this frame
+    Confirm confirm_{Confirm::None};
+    bool confirm_opened_{};       // the confirmation was on screen last frame
+    std::string preset_notice_;   // what the last preset change did, shown under Preset
+    std::string screenshot_path_; // where Take a screenshot saved to
+};
+
+std::string Menu::path() const {
+    std::string child;
+    if ((tab_ == 0 || tab_ == 4) && texture_pack_screen_open())
+        child = texture_pack_screen_path();
+    else if (tab_ == 0 && font_list_open())
+        child = "Fonts";
+    else if (tab_ == 2)
+        child = controllers_screen_path();
+    else if (tab_ == 4)
+        child = save_screen_path();
+#if defined(MHP3RD_CHEATS)
+    else if (tab_ == 5)
+        child = cheats_screen_path();
+#endif
+#if defined(MHP3RD_DEBUG_MENU)
+    else if (tab_ == kDebugTab && debug_screen_open())
+        child = "Developer Tools";
+#endif
+    return std::string(kTabs[tab_]) + (child.empty() ? "" : " › " + child);
+}
+
+bool Menu::frame() {
+    Layer &layer = Layer::get();
+    // A text field's keyboard takes the whole screen until it closes.
+    if (text_input_open()) {
+        text_input_frame();
+        return true;
+    }
+    // A texture pack copy keeps the menu open until it ends.
+    texture_pack_import_tick();
+    if (layer.take_menu_toggle() && !texture_pack_import_busy()) return false;
+    bool back = layer.take_back();
+    // The pad's back button closes the menu too, once nothing is being edited.
+    const ImGuiKey cancel = layer.confirm_south() ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+    bool pad_back = ImGui::IsKeyPressed(cancel, false);
+    if (context_help_open()) {
+        if (back || pad_back) close_context_help();
+        back = pad_back = false;
+    }
+    const bool start = ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false);
+    // Back closes the font list, or the save import and export, before it
+    // closes the menu.
+    bool font_list_was_open = (texture_pack_screen_open() || (tab_ == 0 && font_list_open())) ||
+        (tab_ == 2 && controllers_screen_open()) ||
+        (tab_ == 4 && save_screen_open());
+#if defined(MHP3RD_CHEATS)
+    font_list_was_open = font_list_was_open || (tab_ == 5 && cheats_screen_open());
+#endif
+#if defined(MHP3RD_DEBUG_MENU)
+    font_list_was_open = font_list_was_open || (tab_ == kDebugTab && debug_screen_open());
+#endif
+    back_ = back || pad_back;
+
+    if (hp_layout_editor_open()) {
+        hp_layout_editor_frame(back_);
+        if (!hp_layout_editor_open()) focus_next_row();
+        return true;
+    }
+
+    if (hud_editor_open()) {
+        hud_editor_frame(back_);
+        if (!hud_editor_open()) focus_next_row();
+        return true;
+    }
+
+    // The touch layout's editor takes the whole screen until it is done.
+    if (touch_editor_open()) {
+        touch_editor_frame(back_);
+        if (!touch_editor_open()) focus_next_row();
+        return true;
+    }
+
+    begin_panel("##menu", "MHP2G-Relink", paused_ ? "Paused" : "Running", true, &close_,
+        texture_pack_import_busy());
+#if defined(MHP3RD_DEBUG_MENU)
+    // The developer tools' page, in developer builds run with MHP3RD_DEBUG_MENU=1.
+    const int tab_count = debug::enabled() ? kTabCount : kDebugTab;
+#else
+    const int tab_count = kDebugTab;
+#endif
+    // A page that is not there this run (Debug) gives way to the first.
+    if (tab_ >= tab_count) tab_ = 0;
+    const bool opening = first_frame_;
+    // A provider transfer owns the picker until it finishes; another page
+    // must not open a competing save picker in the meantime.
+    const bool transfer = texture_pack_import_busy();
+    ImGui::BeginDisabled(transfer);
+    int requested_tab = tab_;
+    tab_bar(kTabs, tab_count, requested_tab);
+    ImGui::EndDisabled();
+    const bool switched = (!transfer && requested_tab != tab_) || first_frame_;
+    if (!transfer) tab_ = requested_tab;
+    first_frame_ = false;
+    const std::string current_path = path();
+    if (current_path != kTabs[tab_]) {
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * .8f);
+        const std::string display_path = localize(kTabs[tab_]) + " › " +
+            localize(current_path.substr(std::strlen(kTabs[tab_]) + std::strlen(" › ")));
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colors::kAccent), "%s", display_path.c_str());
+        ImGui::PopFont();
+    }
+    const bool touch_footer = layer.input_device() == InputDevice::Touch;
+    begin_content(touch_footer);
+    MenuPlace &place = menu_place();
+    PagePlace &page = place.pages[current_path];
+    const bool changed_path = opening || current_path != previous_path_;
+    if (changed_path) stop_scroll_motion();
+    bool restoring = false;
+    if (changed_path && page.known) {
+        ImGui::SetScrollY(page.scroll);
+        if (page.focus != 0u) {
+            ImGui::SetFocusID(page.focus, ImGui::GetCurrentWindow());
+            ImGui::GetCurrentContext()->NavCursorVisible = true;
+            restoring = true;
+        }
+    } else if (changed_path || switched) {
+        focus_next_row();
+        ImGui::SetScrollY(0.0f);
+    }
+    keep_row_focus(restoring);
+    switch (tab_) {
+    case 0:
+        video();
+        break;
+    case 1:
+        audio();
+        break;
+    case 2:
+        controls();
+        break;
+    case 3:
+        network();
+        break;
+#if defined(MHP3RD_CHEATS)
+    case 5:
+        cheats_page();
+        break;
+    case 6:
+        qol();
+        break;
+#else
+    case 5:
+        qol();
+        break;
+#endif
+#if defined(MHP3RD_DEBUG_MENU)
+    case kDebugTab:
+        debug_page(back_);
+        if (debug_page_resume()) close_ = true;
+        break;
+#endif
+    default:
+        system();
+        break;
+    }
+    keep_row_focus(false);
+    // The row that had the focus is gone (a row this platform or this state
+    // does not have): the top of the page, as when the page is opened.
+    if (restoring && !ImGui::GetCurrentContext()->NavIdIsAlive) {
+        focus_next_row();
+        ImGui::SetScrollY(0.0f);
+    }
+    // Each parent and child screen retains its own scroll and focused row.
+    if (!restoring) {
+        const ImGuiContext &g = *ImGui::GetCurrentContext();
+        page.known = true;
+        page.scroll = ImGui::GetScrollY();
+        if (g.NavWindow == ImGui::GetCurrentWindow()) page.focus = g.NavId;
+    }
+    place.tab = tab_;
+    previous_path_ = current_path;
+    begin_footer();
+    const BindingsFocus binding = tab_ == 2 ? bindings_focus() : BindingsFocus::None;
+    if (touch_footer) {
+        const float available = ImGui::GetContentRegionAvail().x;
+        const bool nested = path() != kTabs[tab_];
+        const char *label = nested ? "Back##touch_back_menu" : "Close Menu##touch_close_menu";
+        const float width = std::min(available,
+            ImGui::CalcTextSize(localize(nested ? "Back" : "Close Menu").c_str()).x + layer.font_size() * 2.0f);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + available - width);
+        if (big_button(label, width, false, transfer)) {
+            if (nested)
+                layer.request_back();
+            else
+                close_ = true;
+        }
+    } else if (binding == BindingsFocus::Binding && bindings_focus_resettable())
+        hints({{Control::Confirm, "Rebind"}, {Control::Clear, "Clear"}, {Control::Reset, "Reset action"},
+            {Control::Back, "Back"}, {Control::Tabs, "Section"}});
+    else if (binding == BindingsFocus::Binding)
+        hints({{Control::Confirm, "Rebind"}, {Control::Clear, "Clear"}, {Control::Back, "Back"},
+            {Control::Tabs, "Section"}, {Control::Menu, "Resume"}});
+    else if (binding == BindingsFocus::Add)
+        hints({{Control::Confirm, "Add"}, {Control::Back, "Back"}, {Control::Tabs, "Section"},
+            {Control::Menu, "Resume"}});
+    else if (binding == BindingsFocus::Reset)
+        hints({{Control::Confirm, "Reset action"}, {Control::Back, "Back"}, {Control::Tabs, "Section"},
+            {Control::Menu, "Resume"}});
+    else if (tab_ >= 4 || binding == BindingsFocus::Fix)
+        hints({{Control::Confirm, "Select"}, {Control::Back, "Back"}, {Control::Tabs, "Section"},
+            {Control::Menu, "Resume"}});
+    else
+        hints({{Control::Confirm, "Select"}, {Control::Change, "Change"}, {Control::Back, "Back"},
+            {Control::Tabs, "Section"}, {Control::Menu, "Resume"}});
+    end_panel();
+    bindings_capture_prompt();
+
+    if (confirm_ != Confirm::None) {
+        if ((back || pad_back) && confirm_opened_) confirm_ = Confirm::None;
+    } else if (!font_list_was_open && (((back || pad_back) && !was_editing_) || start)) {
+        close_ = true;
+    }
+    if (close_ && !quit_ && texture_pack_import_busy()) close_ = false;
+    if (!confirm_dialog()) return false;
+    was_editing_ = ImGui::IsAnyItemActive();
+    return !close_;
+}
+
+void Menu::video() {
+    if (font_list(back_)) return;
+    if (texture_pack_screen(back_)) return;
+    settings::Settings &s = settings::current();
+    section("Display Settings:");
+    {
+        RowOptions o = options_for("video.internal_scale",
+            "Auto draws the game at the window's own size and follows it (at most 1632 "
+            "lines). ×1 to ×6 draw 272 lines per step, 480×272 times the step unless the "
+            "aspect ratio is Fill. Higher is sharper and needs more from the GPU.");
+        const std::array<std::uint32_t, 2> size = renderer().target_size();
+        const std::string drawn = std::to_string(size[0]) + "×" + std::to_string(size[1]);
+        const std::string value =
+            (s.internal_scale == 0u ? localize("Auto") : "×" + std::to_string(s.internal_scale)) + "   " + drawn;
+        if (const int delta = choice_row("Resolution", value, o)) {
+            // Auto, then ×1 up to the menu's largest (or a larger one a
+            // variable once chose).
+            const int limit = std::max<int>(kMenuMaxInternalScale, static_cast<int>(s.internal_scale));
+            s.internal_scale = static_cast<std::uint32_t>(cycle(static_cast<int>(s.internal_scale), delta, limit + 1));
+            renderer().set_internal_scale(s.internal_scale);
+            settings::save();
+        }
+    }
+#if !defined(__ANDROID__)
+    // A phone is always full screen: no window to size.
+    {
+        const int delta = choice_row("Window Mode", s.fullscreen ? "Fullscreen" : "Window",
+            options_for("video.fullscreen", "Fill the screen, or play in a window you can resize."));
+        if (delta != 0) {
+            s.fullscreen = !s.fullscreen;
+            renderer().set_fullscreen(s.fullscreen);
+            settings::save();
+        }
+    }
+    {
+        RowOptions o = options_for("video.window_scale", "The window's size, in multiples of the PSP's screen.");
+        if (s.fullscreen) {
+            o.disabled = true;
+            o.note = "Fullscreen";
+        }
+        const std::string value = "×" + std::to_string(s.window_scale) + "   " + size_text(s.window_scale);
+        if (const int delta = choice_row("Window Resolution", value, o)) {
+            s.window_scale = static_cast<std::uint32_t>(
+                cycle(static_cast<int>(s.window_scale) - 1, delta, static_cast<int>(settings::kMaxWindowScale)) + 1);
+            renderer().set_window_scale(s.window_scale);
+            settings::save();
+        }
+    }
+#endif
+    {
+        static const char *const kAspects[] = {"Original", "Stretch", "Fill"};
+        const int current = static_cast<int>(s.aspect);
+        if (const int delta = choice_row("Aspect Ratio", kAspects[current],
+                options_for("video.aspect",
+                    "Original keeps the PSP's shape with black bars at the sides or top. "
+                    "Stretch fills the window by stretching the picture. Fill widens (or "
+                    "narrows) the game's view to the window's shape, keeping its height, "
+                    "and keeps the interface in the PSP's proportions."))) {
+            s.aspect = static_cast<settings::Aspect>(cycle(current, delta, 3));
+            renderer().set_aspect(s.aspect);
+            settings::save();
+        }
+    }
+    if (choice_row("Scaling Filter", s.sharp_screen ? "Sharp" : "Smooth",
+            options_for("video.sharp_screen",
+                "How the finished picture is scaled to the window: smooth "
+                "(bilinear) or sharp (nearest pixel)."))) {
+        s.sharp_screen = !s.sharp_screen;
+        renderer().set_sharp_screen(s.sharp_screen);
+        settings::save();
+    }
+    section("Textures:");
+    if (choice_row("Texture Filter", s.sharp_textures ? "Sharp" : "Smooth",
+            options_for("video.sharp_textures",
+                "How the game's textures are sampled: smooth (bilinear) or "
+                "sharp (nearest texel)."))) {
+        s.sharp_textures = !s.sharp_textures;
+        renderer().set_sharp_textures(s.sharp_textures);
+        settings::save();
+    }
+    {
+        static const char *const kModes[] = {"Off", "Sharp bilinear", "MMPX"};
+        const int current = static_cast<int>(s.ui_textures);
+        if (const int delta = choice_row("UI Textures", kModes[current],
+                options_for("video.ui_textures",
+                    "Above x1, how the game's 2D interface (HUD, menus, icons) is drawn; the 3D world is "
+                    "not touched. Off: as before. Sharp bilinear: crisp pixels at any scale, without blur. "
+                    "MMPX: the textures doubled by a pixel-art upscaler that rounds curves and diagonals, "
+                    "then drawn sharp."))) {
+            s.ui_textures = static_cast<settings::UiTextures>(cycle(current, delta, 3));
+            settings::save();
+        }
+    }
+    {
+        RowOptions o = options_for("video.texture_pack",
+            "Draws an HD texture pack in PPSSPP's format from textures/ULJM05500 in the data "
+            "folder instead of the game's textures.");
+        // The footer shows the note under the description: what is loaded,
+        // or where the pack was looked for.
+        if (o.note.empty()) {
+            const std::string status = renderer().texture_pack_status();
+            o.note = status == "Not installed" ? localize("No pack in ") + renderer().texture_pack_folder() : status;
+            // A pack used in place that has moved: its path is on the "Pack
+            // used from" row below; the footer has room for its name only.
+            if (status.rfind("Folder missing: ", 0) == 0)
+                o.note = localize("Pack folder missing: ") +
+                    install::path_to_utf8(install::path_from_utf8(status.substr(16)).filename());
+        }
+        if (choice_row("Texture Pack", s.texture_pack ? "On" : "Off", o)) {
+            s.texture_pack = !s.texture_pack;
+            renderer().set_texture_pack(s.texture_pack);
+            settings::save();
+        }
+    }
+    texture_pack_rows();
+    section("Framerate and Timings:");
+    {
+        struct Mode {
+            settings::PresentMode mode;
+            const char *name;
+        };
+        std::vector<Mode> modes{{settings::PresentMode::Fifo, "On"}};
+        if (renderer().supports_present_mode(settings::PresentMode::Mailbox))
+            modes.push_back({settings::PresentMode::Mailbox, "Off (mailbox)"});
+        if (renderer().supports_present_mode(settings::PresentMode::Immediate))
+            modes.push_back({settings::PresentMode::Immediate, "Off (immediate)"});
+        int current = 0;
+        for (std::size_t i = 0; i < modes.size(); ++i)
+            if (modes[i].mode == s.present_mode) current = static_cast<int>(i);
+        if (const int delta = choice_row("Vsync", modes[static_cast<std::size_t>(current)].name,
+                options_for("video.present_mode",
+                    "On waits for the display's refresh and never tears. Off shows "
+                    "each frame at once; the game's speed is the same either way."))) {
+            s.present_mode =
+                modes[static_cast<std::size_t>(cycle(current, delta, static_cast<int>(modes.size())))].mode;
+            renderer().set_present_mode(s.present_mode);
+            settings::save();
+        }
+    }
+    {
+        static const char *const kRates[] = {"30", "45", "60", "90", "120", "Match display"};
+        RowOptions o = options_for("video.frame_rate",
+            "Frames between the game's 30 a second, blending its movement. Steps down by "
+            "itself rather than slow the game.");
+        if (s.unthrottled && !o.disabled) {
+            o.disabled = true;
+            o.note = "Game speed is Unlimited";
+        }
+        const int current = static_cast<int>(s.frame_rate);
+        std::string value = localize(kRates[current]);
+        if (s.frame_rate == settings::FrameRate::Display && renderer().display_refresh() > 0.0f)
+            value += "  " + std::to_string(static_cast<int>(std::lround(renderer().display_refresh()))) + " Hz";
+        if (s.frame_rate != settings::FrameRate::Fps30 && !o.disabled) {
+            // Vsync caps the rate at the display's, and the renderer steps
+            // down rather than slow the game.
+            const double now = renderer().frame_rate_now();
+            const double chosen = s.frame_rate == settings::FrameRate::Display
+                ? static_cast<double>(renderer().display_refresh())
+                : std::stod(kRates[current]);
+            if (now + 0.5 < chosen) {
+                value += localize(" (running at ") + std::to_string(static_cast<int>(std::lround(now))) + ")";
+                o.description = s.present_mode == settings::PresentMode::Fifo && renderer().display_refresh() > 0.0f &&
+                        now + 0.5 >= static_cast<double>(renderer().display_refresh())
+                    ? "With Vsync on, no faster than the display refreshes."
+                    : "Lowered to keep the game at full speed; it tries the chosen rate again later.";
+            }
+        }
+        if (const int delta = choice_row("Frame Rate", value, o)) {
+            s.frame_rate = static_cast<settings::FrameRate>(cycle(current, delta, 6));
+            renderer().set_frame_rate(s.frame_rate);
+            settings::save();
+        }
+    }
+    {
+        RowOptions o = options_for("video.frame_rate_auto",
+            "On lowers the frame rate by itself when presenting that often would slow the "
+            "game. Off keeps the chosen rate, and the game may then run below full speed.");
+        if (s.unthrottled || s.frame_rate == settings::FrameRate::Fps30) o.disabled = true;
+        if (choice_row("Lower When Behind", s.frame_rate_auto ? "On" : "Off", o)) {
+            s.frame_rate_auto = !s.frame_rate_auto;
+            renderer().set_frame_rate_auto(s.frame_rate_auto);
+            settings::save();
+        }
+    }
+    if (choice_row("Game Speed", s.unthrottled ? "Unlimited" : "Normal",
+            options_for("video.unthrottled",
+                "Normal holds the game to real time. Unlimited lets it run as "
+                "fast as frames can be drawn, which also speeds up the game."))) {
+        s.unthrottled = !s.unthrottled;
+        settings::save();
+    }
+    {
+        static const char *const kPerf[] = {
+            "Off", "Overlay", "Overlay and Log", "Log Only", "Compact", "Compact and Log"};
+        const int current = static_cast<int>(s.perf);
+        if (const int delta = choice_row("Performance Overlay", kPerf[current],
+                options_for("video.performance",
+                    "Overlay shows frame times and speed in the top-left corner. Compact shows FPS, speed and "
+                    "Vsync in the bottom-left corner. Log modes print a [perf] line per second on the console. "
+                    "F3 shows or hides the selected overlay."))) {
+            s.perf = static_cast<settings::PerfDisplay>(cycle(current, delta, static_cast<int>(std::size(kPerf))));
+            renderer().set_perf_overlay(perf::options().overlay);
+            settings::save();
+        }
+    }
+    section("Hardware Settings:");
+    {
+        static const char *const kCompat[] = {"Auto", "On", "Off"};
+        const int current = static_cast<int>(s.gpu_compat);
+        RowOptions o = options_for("video.gpu_compat",
+            localize("Helps with graphics problems on some GPU drivers. May lower FPS or cause stuttering by disabling "
+                     "renderer optimizations. Auto enables it only when the GPU self-test fails or a shader cannot be "
+                     "created. Changes apply after restarting MHP2G-Relink. Active now: ") +
+                localize(renderer().gpu_compat_status()) + ".");
+        if (const int delta = choice_row("GPU Compatibility (restart required)", kCompat[current], o)) {
+            s.gpu_compat = static_cast<settings::GpuCompat>(cycle(current, delta, 3));
+            settings::save();
+        }
+    }
+    font_rows();
+    section("Reset to Defaults:");
+    if (button_row(
+            "Restore Video Defaults", {false, {}, "Every setting on this page back to how MHP2G-Relink ships."})) {
+        const settings::Settings &d = settings::defaults();
+        const auto restore = [&](const char *key, auto &value, const auto &fallback) {
+            if (settings::overridden_by(key) == nullptr) value = fallback;
+        };
+        restore("video.internal_scale", s.internal_scale, d.internal_scale);
+        restore("video.fullscreen", s.fullscreen, d.fullscreen);
+        restore("video.window_scale", s.window_scale, d.window_scale);
+        restore("video.aspect", s.aspect, d.aspect);
+        restore("video.sharp_screen", s.sharp_screen, d.sharp_screen);
+        restore("video.sharp_textures", s.sharp_textures, d.sharp_textures);
+        restore("video.ui_textures", s.ui_textures, d.ui_textures);
+        restore("video.texture_pack", s.texture_pack, d.texture_pack);
+        restore("video.gpu_compat", s.gpu_compat, d.gpu_compat);
+        restore("video.present_mode", s.present_mode, d.present_mode);
+        restore("video.frame_rate", s.frame_rate, d.frame_rate);
+        restore("video.frame_rate_auto", s.frame_rate_auto, d.frame_rate_auto);
+        restore("video.unthrottled", s.unthrottled, d.unthrottled);
+        restore("video.performance", s.perf, d.perf);
+        renderer().set_internal_scale(s.internal_scale);
+        renderer().set_fullscreen(s.fullscreen);
+        renderer().set_window_scale(s.window_scale);
+        renderer().set_aspect(s.aspect);
+        renderer().set_sharp_screen(s.sharp_screen);
+        renderer().set_sharp_textures(s.sharp_textures);
+        renderer().set_texture_pack(s.texture_pack);
+        renderer().set_present_mode(s.present_mode);
+        renderer().set_frame_rate(s.frame_rate);
+        renderer().set_frame_rate_auto(s.frame_rate_auto);
+        renderer().set_perf_overlay(perf::options().overlay);
+        settings::save();
+    }
+}
+
+void Menu::audio() {
+    settings::Settings &s = settings::current();
+    audio::AudioSink &sink = audio::AudioSink::instance();
+    const bool device = sink.has_device();
+    const auto locked = [&](const char *key, const char *description) {
+        RowOptions options = options_for(key, description);
+        if (!device) {
+            options.disabled = true;
+            options.note = std::getenv("MHP3RD_NO_AUDIO") != nullptr ? "Off: MHP3RD_NO_AUDIO" : "No audio device";
+        }
+        return options;
+    };
+    section("Output:");
+    int volume = static_cast<int>(s.volume);
+    if (slider_row("Master Volume", volume, 0, 100, 5, "%d%%",
+            locked("audio.volume", "Loudness of everything the game plays."))) {
+        s.volume = static_cast<std::uint32_t>(volume);
+        sink.refresh_settings();
+        settings::save();
+    }
+    if (toggle_row("Mute", s.mute, locked("audio.mute", "Silence the game without losing the volume setting."))) {
+        s.mute = !s.mute;
+        sink.refresh_settings();
+        settings::save();
+    }
+    if (toggle_row("Mute in Background", s.background_mute,
+            locked("audio.background_mute", "Silence the game while it runs in the background."))) {
+        s.background_mute = !s.background_mute;
+        sink.refresh_settings();
+        settings::save();
+    }
+    info_row("Device",
+        localize(device ? (paused_ ? "44100 Hz stereo, paused while this menu is open" : "44100 Hz stereo") : "None"));
+    section("Reset to Defaults:");
+    if (button_row("Restore Audio Defaults", {!device, {}, "Full master volume, not muted."})) {
+        s.volume = settings::defaults().volume;
+        s.mute = settings::defaults().mute;
+        s.background_mute = settings::defaults().background_mute;
+        sink.refresh_settings();
+        settings::save();
+    }
+}
+
+// A text field row. Returns true when an edit was committed; the new text is
+// then in `value`. `id` keeps the field's state apart from other rows'.
+// Activated with a gamepad, the field opens the on-screen keyboard; with a
+// keyboard or mouse it is edited in place.
+struct TextField {
+    std::array<char, 132> buffer{};
+    bool focused{};
+    std::optional<std::string> entered; // from the on-screen keyboard
+    bool refocus{};                     // the keyboard closed; focus the row again
+};
+
+bool text_row(const char *id, const char *label, std::string &value, std::size_t max_length, bool allow_empty,
+    const std::function<bool(char32_t)> &allowed, const RowOptions &o) {
+    static std::map<std::string, TextField> fields;
+    TextField &field = fields[id];
+    bool committed = false;
+    if (field.entered) {
+        if (allow_empty || !field.entered->empty()) {
+            value = std::move(*field.entered);
+            committed = true;
+        }
+        field.entered.reset();
+    }
+    if (!ImGui::IsAnyItemActive() || !field.focused)
+        std::snprintf(field.buffer.data(), field.buffer.size(), "%s", value.c_str());
+    const float row_height = std::max(
+        std::round(Layer::get().font_size() * 1.9f), Layer::get().comfortable() ? Layer::get().touch_target() : 0.f);
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float full_width = ImGui::GetContentRegionAvail().x;
+    const float width = std::max(1.f, full_width - setting_help_width(o));
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    // Highlighted like the other rows; the field reports its focus only after
+    // it is drawn, so last frame's state is used.
+    if (field.focused)
+        draw->AddRectFilled(
+            start, {start.x + width, start.y + row_height}, colors::kRowFocus, std::round(6.0f * Layer::get().scale()));
+    draw->AddText(
+        {start.x + std::round(16.0f * Layer::get().scale()), start.y + (row_height - Layer::get().font_size()) * 0.5f},
+        o.disabled ? colors::kTextDisabled : colors::kText, localize(label).c_str());
+    const float field_width = std::min(width * 0.45f, Layer::get().font_size() * 12.0f);
+    ImGui::SetCursorScreenPos({start.x + width - field_width - std::round(16.0f * Layer::get().scale()),
+        start.y + (row_height - ImGui::GetFrameHeight()) * 0.5f});
+    ImGui::SetNextItemWidth(field_width);
+    if (o.disabled) ImGui::BeginDisabled();
+    const auto filter = [](ImGuiInputTextCallbackData *data) {
+        const auto *accepts = static_cast<const std::function<bool(char32_t)> *>(data->UserData);
+        return (*accepts)(static_cast<char32_t>(data->EventChar)) ? 0 : 1;
+    };
+    const std::string widget_id = std::string("##") + id;
+    ImGui::InputText(widget_id.c_str(), field.buffer.data(), std::min(max_length + 1u, field.buffer.size()),
+        ImGuiInputTextFlags_CallbackCharFilter, filter, const_cast<std::function<bool(char32_t)> *>(&allowed));
+    if (ImGui::IsItemActivated() && Layer::get().input_device() == InputDevice::Gamepad) {
+        ImGui::ClearActiveID();
+        TextInputRequest request;
+        request.title = localize(label);
+        request.prompt = localize(o.description);
+        request.initial = value;
+        request.max_length = max_length;
+        request.allowed = allowed;
+        open_text_input(std::move(request), [key = std::string(id)](std::optional<std::string> text) {
+            TextField &closed = fields[key];
+            closed.refocus = true;
+            if (text) closed.entered = std::move(*text);
+        });
+    }
+    // The menu was not drawn while the keyboard was up, so its focus is lost.
+    if (field.refocus && !text_input_open()) {
+        field.refocus = false;
+        ImGui::FocusItem();
+    }
+    field.focused = ImGui::IsItemFocused();
+    if (ImGui::IsItemFocused() || ImGui::IsItemHovered()) {
+        std::string description = localize(o.description);
+        if (!o.note.empty()) description += "\n" + localize(o.note);
+        Layer::get().set_description(description);
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit() && (allow_empty || field.buffer[0] != '\0')) {
+        value = field.buffer.data();
+        committed = true;
+    }
+    if (o.disabled) ImGui::EndDisabled();
+    setting_help_button(label, o, start, {start.x + full_width, start.y + row_height});
+    ImGui::SetCursorScreenPos({start.x, start.y + row_height});
+    ImGui::Dummy({0.0f, 0.0f});
+    return committed;
+}
+
+// Host names: printable ASCII without spaces.
+bool host_character(char32_t c) {
+    return c > 0x20u && c < 0x7Fu;
+}
+
+// What an address to join may hold: a host name or IPv4 address, a colon and
+// a port, or an IPv6 address in brackets.
+bool address_character(char32_t c) {
+    return (c >= U'0' && c <= U'9') || (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z') || c == U'.' || c == U':' ||
+        c == U'-' || c == U'[' || c == U']';
+}
+
+// An action's keys and pad buttons in one line, "F12 / PrintScreen; RS + D-pad
+// Left", or a hint when neither device has any.
+std::string binds_of(input::Action action) {
+    std::string text = bindings_summary(action);
+    return text.empty() ? localize("none: set it in Controls") : text;
+}
+
+// Characters a preset's name may hold: printable, without settings.ini's own.
+bool preset_name_character(char32_t c) {
+    return c >= 0x20u && c != 0x7Fu && c != U'=' && c != U'#';
+}
+
+void Menu::preset_rows() {
+    settings::Settings &s = settings::current();
+    section("Controls Preset:");
+    const RowOptions locked = options_for("input.preset", "");
+    // The shipped presets, then the player's.
+    const int shipped = static_cast<int>(input::kPresets);
+    const int count = shipped + static_cast<int>(s.user_presets.size());
+    int current = 0;
+    if (s.control_preset.shipped) {
+        current = static_cast<int>(*s.control_preset.shipped);
+    } else {
+        for (std::size_t i = 0; i < s.user_presets.size(); ++i)
+            if (s.user_presets[i].name == s.control_preset.user) current = shipped + static_cast<int>(i);
+    }
+    const std::string current_name = current < shipped
+        ? localize(input::info(static_cast<input::Preset>(current)).name)
+        : s.user_presets[static_cast<std::size_t>(current - shipped)].name + localize("  (yours)");
+    {
+        RowOptions o = locked;
+        o.translate_value = false;
+        o.description = current < shipped
+            ? localize(input::info(static_cast<input::Preset>(current)).description) +
+                localize("\nChanging a binding below saves the change as a preset of your own.")
+            : "Your own preset: the bindings below change it, and it is kept as you leave it.";
+        if (const int delta = choice_row("Preset", current_name, o)) {
+            const int next = cycle(current, delta, count);
+            const input::PresetChoice choice = next < shipped
+                ? input::PresetChoice{static_cast<input::Preset>(next), {}}
+                : input::PresetChoice{std::nullopt, s.user_presets[static_cast<std::size_t>(next - shipped)].name};
+            settings::choose_preset(s, choice);
+            preset_notice_.clear();
+            settings::save();
+        }
+    }
+    if (!preset_notice_.empty()) info_row("Saved", preset_notice_);
+    if (!s.control_preset.shipped) {
+        std::string name = s.control_preset.user;
+        RowOptions o = locked;
+        o.description = "The name of this preset.";
+        if (text_row("preset_name", "Name", name, input::kMaxPresetName, false, preset_name_character, o)) {
+            const std::string cleaned = input::clean_preset_name(name);
+            bool taken = cleaned.empty();
+            for (const input::UserPreset &other : s.user_presets)
+                taken = taken || (other.name != s.control_preset.user && other.name == cleaned);
+            for (std::size_t i = 0; i < input::kPresets; ++i)
+                taken = taken || cleaned == input::info(static_cast<input::Preset>(i)).name;
+            if (input::UserPreset *preset = settings::find_user_preset(s, s.control_preset.user); preset && !taken) {
+                preset->name = cleaned;
+                s.control_preset.user = cleaned;
+                preset_notice_.clear();
+                settings::save();
+            } else if (taken && !cleaned.empty()) {
+                preset_notice_ = localize("Another preset is called ") + cleaned + localize("; the name was kept.");
+            }
+        }
+    }
+    {
+        RowOptions o = locked;
+        o.description = "A new preset of your own with the bindings above, to change without losing these.";
+        if (s.user_presets.size() >= input::kMaxUserPresets && !o.disabled) {
+            o.disabled = true;
+            o.note = localize("At most ") + std::to_string(input::kMaxUserPresets) + localize(" presets");
+        }
+        if (button_row("Save as a New Preset", o)) {
+            const std::string base = s.control_preset.shipped ? std::string("Custom") : s.control_preset.user;
+            const std::string name = input::unique_preset_name(s.user_presets, base);
+            s.user_presets.push_back({name, s.controls, settings::base_preset(s)});
+            s.control_preset = {std::nullopt, name};
+            preset_notice_ = localize("The bindings are now also the preset ") + name + ".";
+            settings::save();
+        }
+    }
+    if (!s.control_preset.shipped) {
+        RowOptions o = locked;
+        o.description = "Removes this preset for good and goes back to Default. Asks first.";
+        if (button_row("Delete This Preset", o, colors::kDanger)) confirm_ = Confirm::DeletePreset;
+    }
+    // Clashes anywhere in the layout.
+    const std::size_t clashes = bindings_conflicts();
+    if (clashes != 0u)
+        info_row("Conflicts",
+            std::to_string(clashes) + localize(clashes == 1u ? " binding clashes" : " bindings clash") +
+                localize(" with another; each is marked in red below, with a fix"));
+}
+
+void Menu::controls() {
+    if (controllers_screen(back_)) return;
+    settings::Settings &s = settings::current();
+    controllers_rows();
+    preset_rows();
+    bindings_editor(preset_notice_);
+    section("Combinations:");
+    {
+        int window = static_cast<int>(s.chord_window);
+        if (slider_row("Chord Window", window, 0, static_cast<int>(input::kMaxChordWindowMs), 10,
+                window == 0 ? "Off" : "%d ms",
+                options_for("input.chord_window",
+                    "How long a button that begins a combination waits for the rest of it, such as "
+                    "△ in △ + ○. Only those wait, and only where acting at once would press "
+                    "something else first; every other button acts at once. Off: they act at "
+                    "once, and a combination takes over when it is complete."))) {
+            s.chord_window = static_cast<std::uint32_t>(window);
+            settings::save();
+        }
+    }
+    section("Gamepad:");
+    {
+        SDL_Gamepad *pad = renderer().gamepad();
+        const char *name = pad != nullptr ? SDL_GetGamepadName(pad) : nullptr;
+        info_row("Connected",
+            pad == nullptr ? localize("No gamepad; the keyboard and mouse drive the game")
+                           : (name != nullptr ? std::string(name) : localize("Gamepad")));
+    }
+    if (toggle_row("Gamepad in Background", s.background_gamepad,
+            options_for("input.background_gamepad",
+                "Allow this window to read the gamepad while unfocused. "
+                "Other running games may also read the same controller. Keyboard and mouse remain focused."))) {
+        s.background_gamepad = !s.background_gamepad;
+        settings::save();
+    }
+    if (choice_row("Confirm Button", s.confirm_south ? "Bottom (Western)" : "Right, ○ (Japanese)",
+            options_for("input.confirm",
+                "Which face button confirms, in the game and in this menu. The "
+                "game's prompts show ○ to confirm and × to go back. It swaps the "
+                "bottom and right buttons in every preset."))) {
+        s.confirm_south = !s.confirm_south;
+        settings::save();
+    }
+    int dead_zone = static_cast<int>(std::lround(s.dead_zone * 100.0f));
+    if (slider_row("Stick Dead Zone", dead_zone, 0, 50, 1, "%d%%",
+            options_for("input.dead_zone",
+                "How far the left stick moves before the hunter does. Raise it if "
+                "the hunter drifts."))) {
+        s.dead_zone = static_cast<float>(dead_zone) / 100.0f;
+        settings::save();
+    }
+    int trigger = static_cast<int>(std::lround(s.trigger * 100.0f));
+    if (slider_row("Trigger Point", trigger, 5, 100, 5, "%d%%",
+            options_for("input.trigger", "How far LT/RT (L2/R2) travel before they press anything."))) {
+        s.trigger = static_cast<float>(trigger) / 100.0f;
+        settings::save();
+    }
+    {
+        const bool dpad = s.right_stick == settings::RightStick::DPad;
+        if (choice_row("Camera Stick", dpad ? "D-pad" : "Off",
+                options_for("input.right_stick", "Map the right stick to the PSP D-pad for camera control."))) {
+            s.right_stick = dpad ? settings::RightStick::Off : settings::RightStick::DPad;
+            settings::save();
+        }
+    }
+    {
+        RowOptions o = options_for("input.right_stick_zone",
+            "How far the camera stick moves before it presses the "
+            "D-pad.");
+        if (s.right_stick != settings::RightStick::DPad && !o.disabled) {
+            o.disabled = true;
+            o.note = "Camera stick is not the D-pad";
+        }
+        int zone = static_cast<int>(std::lround(s.right_stick_zone * 100.0f));
+        if (slider_row("Camera Stick D-Pad Point", zone, 10, 100, 5, "%d%%", o)) {
+            s.right_stick_zone = static_cast<float>(zone) / 100.0f;
+            settings::save();
+        }
+    }
+
+    section("Keyboard and Mouse:");
+    {
+        RowOptions o = options_for("input.mouse",
+            "Use the mouse buttons in the game. Esc releases the pointer.");
+        if (toggle_row("Mouse", s.mouse, o)) {
+            s.mouse = !s.mouse;
+            settings::save();
+        }
+    }
+
+    section("Touch Screen:");
+    {
+        RowOptions o = options_for("input.touch_controls",
+            "Controls drawn over the game once the screen is touched, in the layout below. "
+            "They hide again when a gamepad or the keyboard is used.");
+        if (toggle_row("On-Screen Controls", s.touch_controls, o)) {
+            s.touch_controls = !s.touch_controls;
+            settings::save();
+        }
+        const auto off = [&](RowOptions options) {
+            if (!s.touch_controls && !options.disabled) {
+                options.disabled = true;
+                options.note = "On-screen controls are off";
+            }
+            return options;
+        };
+        const bool action = s.touch_layout != settings::TouchLayout::Psp;
+        const bool adaptive = s.touch_layout == settings::TouchLayout::Adaptive;
+        static constexpr const char *layouts[] = {"PSP buttons", "Action", "Adaptive"};
+        if (const int delta = choice_row("Layout", layouts[static_cast<int>(s.touch_layout)],
+                off(options_for("input.touch_layout",
+                    "PSP buttons: a stick where the left thumb lands, the face buttons on the "
+                    "right, L and R at the top corners, R3 and a D-pad toggle. Action: large buttons named for what "
+                    "they do (attack, evade, guard, the combined attack), a fixed stick, the "
+                    "item pouch, and swipes for the item bar; every element can be moved, "
+                    "resized and rebound. Adaptive: a floating stick, compact commands, and touch "
+                    "interaction with the movable item HUD.")))) {
+            s.touch_layout = static_cast<settings::TouchLayout>((static_cast<int>(s.touch_layout) + delta + 3) % 3);
+            settings::save();
+        }
+        if (button_row(adaptive ? "Edit the Adaptive Layout…"
+                    : action    ? "Edit the Action Layout…"
+                                : "Edit the PSP Layout…",
+                off({false, {},
+                    "Move, resize, rebind and hide the selected layout's elements, over "
+                    "the game. Kept on this device."})))
+            open_touch_editor();
+        if (toggle_row("Haptic Feedback", s.touch_haptics,
+                off(options_for("input.touch_haptics",
+                    "A short vibration when a touch button is pressed, a D-pad direction changes or a swipe is "
+                    "taken, where the device can.")))) {
+            s.touch_haptics = !s.touch_haptics;
+            settings::save();
+        }
+        // Optional builds can expose the old setting; normal menus use the screen button and editor.
+#if defined(MHP3RD_SHOW_TOUCH_DPAD_SETTING)
+        RowOptions dpad = off(options_for("input.touch_dpad",
+            "A D-pad at the left edge, for the game's menus, the "
+            "item box and the camera's D-pad controls. Off gives "
+            "its place to the stick."));
+        if (action && !dpad.disabled) {
+            dpad.disabled = true;
+            dpad.note = "For the PSP buttons layout";
+        }
+        if (toggle_row("D-Pad", s.touch_dpad, dpad)) {
+            s.touch_dpad = !s.touch_dpad;
+            s.touch_psp.at(input::touch::PspElement::DPad).shown = s.touch_dpad;
+            settings::save();
+        }
+#endif
+        int opacity = static_cast<int>(std::lround(s.touch_opacity * 100.0f));
+        if (slider_row("Controls Opacity", opacity, 10, 100, 5, "%d%%",
+                off(options_for("input.touch_opacity", "How strongly the on-screen controls are drawn.")))) {
+            s.touch_opacity = static_cast<float>(opacity) / 100.0f;
+            settings::save();
+        }
+        int size = static_cast<int>(std::lround(s.touch_size * 100.0f));
+        if (slider_row("Controls Size", size, 60, 160, 5, "%d%%",
+                off(options_for("input.touch_size", "The size of the on-screen controls.")))) {
+            s.touch_size = static_cast<float>(size) / 100.0f;
+            settings::save();
+        }
+        int speed = static_cast<int>(std::lround(s.touch_camera_speed));
+        if (slider_row("Touch Camera Speed", speed, 30, 720, 10, "%d deg",
+                off(options_for("input.touch_camera_speed",
+                    "Degrees the camera turns for a drag across the height of the screen.")))) {
+            s.touch_camera_speed = static_cast<float>(speed);
+            settings::save();
+        }
+    }
+    section("Reset to Defaults:");
+    if (button_row("Restore Control Defaults",
+            {false, {},
+                "Every gamepad, keyboard, mouse, touch and name setting back to how "
+                "MHP2G-Relink ships, with the Default preset. Your own presets and the touch layouts' "
+                "arrangement are kept."})) {
+        const settings::Settings &d = settings::defaults();
+        const auto restore = [&](const char *key, auto &value, const auto &fallback) {
+            if (settings::overridden_by(key) == nullptr) value = fallback;
+        };
+        restore("input.confirm", s.confirm_south, d.confirm_south);
+        restore("input.dead_zone", s.dead_zone, d.dead_zone);
+        restore("input.trigger", s.trigger, d.trigger);
+        restore("input.right_stick", s.right_stick, d.right_stick);
+        restore("input.right_stick_zone", s.right_stick_zone, d.right_stick_zone);
+        restore("input.analog_camera", s.analog_camera, d.analog_camera);
+        restore("input.camera_speed", s.camera_speed, d.camera_speed);
+        restore("input.aim_speed", s.aim_speed, d.aim_speed);
+        restore("input.invert_camera_x", s.invert_camera_x, d.invert_camera_x);
+        restore("input.invert_camera_y", s.invert_camera_y, d.invert_camera_y);
+        restore("input.name_entry", s.name_entry, d.name_entry);
+        restore("input.name", s.name, d.name);
+        restore("input.background_gamepad", s.background_gamepad, d.background_gamepad);
+        restore("input.mouse", s.mouse, d.mouse);
+        restore("input.mouse_sensitivity", s.mouse_sensitivity, d.mouse_sensitivity);
+        restore("input.invert_mouse_x", s.invert_mouse_x, d.invert_mouse_x);
+        restore("input.invert_mouse_y", s.invert_mouse_y, d.invert_mouse_y);
+        restore("input.touch_controls", s.touch_controls, d.touch_controls);
+        restore("input.touch_dpad", s.touch_dpad, d.touch_dpad);
+        s.touch_psp.at(input::touch::PspElement::DPad).shown = s.touch_dpad;
+        restore("input.touch_opacity", s.touch_opacity, d.touch_opacity);
+        restore("input.touch_size", s.touch_size, d.touch_size);
+        restore("input.touch_camera_speed", s.touch_camera_speed, d.touch_camera_speed);
+        restore("input.touch_layout", s.touch_layout, d.touch_layout);
+        restore("input.touch_haptics", s.touch_haptics, d.touch_haptics);
+        if (settings::overridden_by("input.preset") == nullptr) settings::choose_preset(s, d.control_preset);
+        preset_notice_.clear();
+        settings::save();
+    }
+}
+
+std::string format_duration(std::uint64_t ms) {
+    const std::uint64_t seconds = ms / 1000u;
+    if (seconds < 60u) return std::to_string(seconds) + " s";
+    if (seconds < 3600u) return std::to_string(seconds / 60u) + " min " + std::to_string(seconds % 60u) + " s";
+    return std::to_string(seconds / 3600u) + " h " + std::to_string(seconds / 60u % 60u) + " min";
+}
+
+std::string format_bytes(std::uint64_t bytes) {
+    char text[32];
+    if (bytes < 10'000u)
+        std::snprintf(text, sizeof(text), "%llu B", static_cast<unsigned long long>(bytes));
+    else if (bytes < 10'000'000u)
+        std::snprintf(text, sizeof(text), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+    else
+        std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+
+// One line of what the client is doing, for the menu and the overlay.
+std::string connection_text(const adhoc::Diagnostics &d) {
+    switch (d.state) {
+    case adhoc::ServerState::Off:
+        return localize(
+            d.server.empty() || !settings::current().adhoc ? "Off line" : "Off line (the game is not on line)");
+    case adhoc::ServerState::Connecting:
+        if (d.failed_attempts == 0u) return localize("Connecting…");
+        return localize("Reconnecting, attempt ") + std::to_string(d.failed_attempts + 1u) +
+            (d.last_error.empty() ? "" : " (" + d.last_error + ")");
+    case adhoc::ServerState::Online:
+        break;
+    }
+    std::string text = localize("On line");
+    if (d.online_ms) text += localize(" for ") + format_duration(*d.online_ms);
+    if (d.rtt_ms) {
+        char rtt[32];
+        std::snprintf(rtt, sizeof(rtt), localize(", %.0f ms round trip").c_str(), *d.rtt_ms);
+        text += rtt;
+    }
+    return text;
+}
+
+std::string group_text(const adhoc::Diagnostics &d) {
+    if (d.group) {
+        std::string text = *d.group + ", " + std::to_string(d.peers.size() + 1u) + localize(" players");
+        if (d.rejoin_ms) text += localize(", rejoining for ") + format_duration(*d.rejoin_ms);
+        return text;
+    }
+    if (d.joining) return localize("Joining ") + *d.joining + "…";
+    return localize("None");
+}
+
+std::string traffic_text(const adhoc::Traffic &t) {
+    return localize("in ") + std::to_string(t.packets_in) + " (" + format_bytes(t.bytes_in) + localize("), out ") +
+        std::to_string(t.packets_out) + " (" + format_bytes(t.bytes_out) + ")";
+}
+
+// The on-screen network overlay (menu: Network, or MHP3RD_ADHOC_OVERLAY).
+bool &network_overlay() {
+    static bool shown = [] {
+        const char *text = std::getenv("MHP3RD_ADHOC_OVERLAY");
+        return text != nullptr && *text != '\0' && std::string(text) != "0";
+    }();
+    return shown;
+}
+
+std::string &saved_log_path() {
+    static std::string path;
+    return path;
+}
+
+// "MHP3Q000" is Hall 01 in the game's list.
+std::string group_name(const std::string &group) {
+    if (group.size() == 8u && group.compare(0, 5, "MHP3Q") == 0 &&
+        std::all_of(group.begin() + 5, group.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        char text[16];
+        std::snprintf(text, sizeof(text), localize("Hall %02d").c_str(), std::atoi(group.c_str() + 5) + 1);
+        return text;
+    }
+    return group;
+}
+
+std::string players_text(std::size_t count) {
+    return std::to_string(count) + localize(count == 1u ? " player" : " players");
+}
+
+// Hosting and joining a session.
+void play_together() {
+    settings::Settings &s = settings::current();
+    static std::string copied;
+    static std::string typed_address;
+    section("Play Together:");
+    if (adhoc_hosting()) {
+        const adhoc::ServerStatus status = adhoc_host_status();
+        const std::string suffix =
+            status.adhocctl_port == adhoc::kAdhocctlPort ? std::string() : ":" + std::to_string(status.adhocctl_port);
+        info_row("Hosting",
+            players_text(status.players.size()) +
+                localize(" connected. Everyone now enters the Online Guild "
+                         "Hall and picks the same hall."));
+        const std::vector<adhoc::LocalAddress> addresses = adhoc::local_addresses();
+        if (addresses.empty()) info_row("Your Addresses", localize("No network is connected"));
+        for (const adhoc::LocalAddress &address : addresses) {
+            const std::string text = address.address + suffix;
+            const std::string label =
+                text + "   " + address.network + " (" + address.interface + ")###address " + address.address;
+            if (button_row(label.c_str(),
+                    {false, {},
+                        "Copies this address. Players on the same network find you under Join; over a VPN "
+                        "without broadcast, such as Tailscale, they type your VPN address there."})) {
+                SDL_SetClipboardText(text.c_str());
+                copied = text;
+            }
+        }
+        if (!copied.empty()) info_row("Copied", copied);
+        ImGui::PushID("hosted players");
+        for (std::size_t i = 0; i < status.players.size(); ++i) {
+            const adhoc::ServerPlayer &player = status.players[i];
+            ImGui::PushID(static_cast<int>(i));
+            info_row(player.nickname.c_str(),
+                player.address + "   " + (player.group ? group_name(*player.group) : localize("not in a hall")), false);
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+        // One ID for Host and Stop, so the focus stays on the row.
+        if (button_row("Stop Hosting###hosting",
+                {false, {}, "Stops the server. Everyone in the session is disconnected, as when a connection drops."},
+                colors::kDanger)) {
+            adhoc_host_stop();
+            copied.clear();
+        }
+    } else {
+        if (button_row("Host a Session###hosting",
+                {false, {},
+                    "Runs a server in this game for the others to join: no other program, no port forwarding "
+                    "on a local network or a VPN. Then everyone enters the Online Guild Hall."}))
+            adhoc_host_start();
+        if (const std::string error = adhoc_host_error(); !error.empty()) info_row("Cannot Host", error);
+    }
+
+    section("Join a Session:");
+    adhoc::Discovery &discovery = adhoc::Discovery::get();
+    discovery.start_listening();
+    discovery.query(s.adhoc_recent);
+    const std::vector<adhoc::FoundHost> hosts = discovery.hosts();
+    const bool hosting = adhoc_hosting();
+    const auto joined = [&](const std::string &address) { return !hosting && s.adhoc && s.adhoc_server == address; };
+    for (const adhoc::FoundHost &host : hosts) {
+        const std::string address = host.join_address();
+        const std::string label = localize(joined(address) ? "Joined " : "Join ") + host.info.name + "   " + address +
+            ", " + players_text(host.info.players) + "###found " + std::to_string(host.info.session);
+        if (button_row(label.c_str(),
+                {false, {},
+                    "A session hosted on this network. Joining it takes you out of any "
+                    "other; then enter the Online Guild Hall."}))
+            adhoc_join(address);
+    }
+    if (hosts.empty()) info_row("On This Network", localize("Looking for hosted sessions…"));
+    if (text_row("join_address", "Address", typed_address, 100u, true, address_character,
+            {false, {},
+                "The host's address, for a VPN without broadcast such as Tailscale: the host's screen lists it. "
+                "Confirming it joins."}) &&
+        !typed_address.empty()) {
+        adhoc_join(typed_address);
+        typed_address.clear();
+    }
+    for (const std::string &address : s.adhoc_recent) {
+        // A recent session that is announcing is listed above already.
+        if (std::any_of(hosts.begin(), hosts.end(),
+                [&](const adhoc::FoundHost &host) { return host.join_address() == address; }))
+            continue;
+        const std::string label =
+            localize(joined(address) ? "Joined " : "Join ") + address + localize("   recent") + "###recent " + address;
+        if (button_row(label.c_str(), {false, {}, "A session you joined before."})) adhoc_join(address);
+    }
+}
+
+void Menu::network() {
+    settings::Settings &s = settings::current();
+    adhoc::Client &client = adhoc::Client::get();
+    const adhoc::Diagnostics d = client.diagnostics();
+    play_together();
+    section("Ad Hoc Play:");
+    if (toggle_row("Ad Hoc Play", s.adhoc,
+            options_for("network.adhoc",
+                "Multiplayer with other players. Off, the game says the wireless "
+                "switch is off. Turning it off in a gathering hall leaves it."))) {
+        s.adhoc = !s.adhoc;
+        settings::save();
+        adhoc_apply_settings();
+    }
+    if (text_row("server", "Server", s.adhoc_server, 100u, true, host_character,
+            options_for("network.server",
+                "The session or PSP ad hoc server the game goes on line with: host "
+                "name or address, host:port if it is not on 27312. Joining fills "
+                "it in; for a public server, type its name. Applies the next time "
+                "the game goes on line."))) {
+        settings::save();
+        adhoc_apply_settings();
+    }
+    if (text_row("nickname", "Nickname", s.adhoc_nickname, 32u, true, printable_ascii,
+            options_for("network.nickname",
+                "The name other players and the server see. Empty: the hunter name. "
+                "Applies the next time the game goes on line."))) {
+        settings::save();
+        adhoc_apply_settings();
+    }
+
+    section("Status:");
+    info_row("Connection", connection_text(d));
+    if (adhoc_hosting()) {
+        const adhoc::ServerStatus st = adhoc_host_status();
+        info_row("Server",
+            "TCP " + std::to_string(st.adhocctl_port) + localize(" and ") + std::to_string(st.relay_port) +
+                localize(", up ") + format_duration(st.uptime_ms) + ", " + players_text(st.players.size()) + ", " +
+                std::to_string(st.groups) + localize(" halls, ") + std::to_string(st.relay_sessions) +
+                localize(" relay connections, ") + std::to_string(st.streams) + localize(" streams"));
+        info_row("Relayed",
+            std::to_string(st.relayed_packets) + localize(" packets (") + format_bytes(st.relayed_bytes) + "), " +
+                std::to_string(st.dropped) + localize(" datagrams dropped"));
+    }
+    {
+        const adhoc::DiscoveryStatus ds = adhoc::Discovery::get().status();
+        std::string text = ds.listening ? localize("Listening on UDP ") + std::to_string(adhoc::kDiscoveryPort) + ", " +
+                std::to_string(ds.hosts) + localize(" hosts heard")
+                                        : (ds.listen_error.empty() ? localize("Not listening") : ds.listen_error);
+        if (ds.announcing)
+            text += localize("; announcing ") + ds.announce_note + ", " + std::to_string(ds.announcements_sent) +
+                localize(" sent, ") + std::to_string(ds.queries_answered) + localize(" queries answered");
+        info_row("Discovery", text);
+        for (const adhoc::FoundHost &host : adhoc::Discovery::get().hosts()) {
+            const std::string address = host.join_address();
+            ImGui::PushID(address.c_str());
+            info_row("Host",
+                host.info.name + "   " + address + ", " + players_text(host.info.players) + ", " + host.info.product +
+                    localize(", heard ") + format_duration(host.heard_ms) + localize(" ago"));
+            ImGui::PopID();
+        }
+    }
+    if (!d.server_address.empty()) info_row("Server address", d.server_address);
+    info_row("You",
+        (s.adhoc_mac.empty() ? localize("address made up on first use") : s.adhoc_mac) +
+            (d.nickname.empty() ? "" : "   " + d.nickname));
+    info_row("Group", group_text(d));
+    for (const adhoc::PeerSummary &peer : d.peers) {
+        info_row(peer.nickname.empty() ? "Player" : peer.nickname.c_str(),
+            adhoc::format_mac(peer.mac) + "   " +
+                (peer.last_heard_ms ? localize("heard ") + format_duration(*peer.last_heard_ms) + localize(" ago")
+                                    : localize("not heard yet")),
+            peer.nickname.empty());
+    }
+    for (const adhoc::SocketSummary &socket : d.sockets) {
+        const std::string label = socket.kind + " " + std::to_string(socket.port);
+        info_row(label.c_str(),
+            localize(socket.state) +
+                (socket.peer ? "   " + adhoc::format_mac(*socket.peer) + localize(" port ") +
+                            std::to_string(socket.peer_port)
+                             : std::string{}));
+    }
+    if (d.relay_links_wanted != 0u)
+        info_row("Relay links",
+            std::to_string(d.relay_links_up) + localize(" of ") + std::to_string(d.relay_links_wanted) +
+                localize(" up"));
+    info_row("Per second", traffic_text(d.per_second));
+    info_row("Since start", traffic_text(d.total));
+    info_row("Problems",
+        std::to_string(d.dropped) + localize(" datagrams dropped, ") + std::to_string(d.timeouts) +
+            localize(" calls timed out, ") + std::to_string(d.reconnects) + localize(" reconnections"));
+
+    section("Troubleshooting:");
+    if (toggle_row("Network Overlay", network_overlay(),
+            {false, {}, "A small panel over the game with the connection, the group and the traffic."}))
+        network_overlay() = !network_overlay();
+    if (toggle_row("Log Every Call and Packet", adhoc::Client::tracing(),
+            {false, {},
+                "The same as MHP3RD_TRACE_ADHOC=1: every ad hoc call and packet header goes to the "
+                "console and to the network log. Busy; for finding a problem."}))
+        adhoc::Client::set_tracing(!adhoc::Client::tracing());
+    if (button_row("Save Network Log",
+            {false, {},
+                "Writes the recent network log and this page's state to a file in the data folder's "
+                "logs folder, to send with a problem report."})) {
+        std::filesystem::path directory;
+        try {
+            directory = install::user_data_directory() / "logs";
+        } catch (const std::exception &) {
+            directory = "logs";
+        }
+        const std::filesystem::path path = client.save_log(directory);
+        saved_log_path() = path.empty() ? localize("Could not write to ") + install::path_to_utf8(directory)
+                                        : install::path_to_utf8(path);
+        std::cout << "[adhoc] network log: " << saved_log_path() << std::endl;
+    }
+    if (!saved_log_path().empty()) info_row("Saved", saved_log_path());
+    if (button_row("Reconnect Now",
+            {d.state == adhoc::ServerState::Off, {},
+                "Drop the server connection and connect again at once. The group is joined "
+                "again; a quest in progress may end, as when a connection drops."}))
+        client.reconnect_now();
+    if (button_row("Disconnect",
+            {!d.group && !d.joining, {},
+                "Leave the group as if the other players were lost. The game shows its own "
+                "disconnection message."},
+            colors::kDanger))
+        client.disconnect_now();
+
+    section("Reset to Defaults:");
+    if (button_row("Restore Network Defaults", {false, {}, "Ad hoc play off and no server. Your address stays."})) {
+        const settings::Settings &defaults = settings::defaults();
+        const auto restore = [&](const char *key, auto &value, const auto &fallback) {
+            if (settings::overridden_by(key) == nullptr) value = fallback;
+        };
+        restore("network.adhoc", s.adhoc, defaults.adhoc);
+        restore("network.server", s.adhoc_server, defaults.adhoc_server);
+        restore("network.nickname", s.adhoc_nickname, defaults.adhoc_nickname);
+        settings::save();
+        adhoc_apply_settings();
+    }
+}
+
+#if defined(MHP3RD_CHEATS)
+void Menu::cheats_page() {
+    if (cheats_screen(back_)) return;
+    section("Cheats:");
+    cheats_rows();
+}
+#endif
+
+void Menu::qol() {
+    settings::Settings &s = settings::current();
+    section("Modern Features:");
+    {
+        const auto slot = static_cast<std::size_t>(input::Action::LockOn);
+        std::string bind = input::format(s.controls.keys[slot]);
+        const std::string pad = input::format(s.controls.pad[slot]);
+        if (!pad.empty()) bind += (bind.empty() ? "" : " / ") + pad;
+        const std::string help = localize("A tap of Lock on") +
+            (bind.empty() ? localize(" (unbound: set it in Controls)") : " (" + bind + ")") +
+            localize(" cycles through monsters in this area, preferring large ones. Tap past the last to release, or press L or the D-pad.");
+        if (toggle_row("Lock-On", s.lock_on, options_for("input.lock_on", help))) {
+            s.lock_on = !s.lock_on;
+            settings::save();
+        }
+        if (s.lock_on && button_row("Lock / Next Target", {camera::free_camera_active(), {}, help})) {
+            camera::lock_on_tap();
+            close_ = true;
+        }
+        RowOptions o = options_for("input.lock_on_marker", "A small ring over the monster the camera is locked onto.");
+        if (!s.lock_on && !o.disabled) {
+            o.disabled = true;
+            o.note = "Lock-on is off";
+        }
+        if (toggle_row("Lock-On Marker", s.lock_on_marker, o)) {
+            s.lock_on_marker = !s.lock_on_marker;
+            settings::save();
+        }
+    }
+    section("Combat Information:");
+    if (toggle_row("Damage Numbers", s.damage_numbers,
+            options_for("qol.damage_numbers",
+                "Shows HP lost per frame from all sources, including companions. Simultaneous hits are combined."))) {
+        s.damage_numbers = !s.damage_numbers;
+        settings::save();
+    }
+    constexpr const char *hp_modes[]{"Off", "Large Monsters", "All Monsters"};
+    if (const int delta = choice_row("Monster HP Overlay", hp_modes[static_cast<int>(s.monster_hp)],
+            options_for("qol.monster_hp",
+                "Shows current and maximum HP by monster slot during quests."))) {
+        s.monster_hp = static_cast<settings::MonsterHp>((static_cast<int>(s.monster_hp) + delta + 3) % 3);
+        settings::save();
+    }
+    if (button_row("HP Panel Layout",
+            {s.monster_hp == settings::MonsterHp::Off,
+                s.monster_hp == settings::MonsterHp::Off ? "Monster HP Overlay is off" : "",
+                "Move and resize the HP panels. Choose a screen position or drag with the mouse or touch. Changes are saved on this device."}))
+        open_hp_layout_editor();
+    section("HUD Settings:");
+    {
+        const std::string key = input::format(s.controls.keys[static_cast<std::size_t>(input::Action::HideHud)]);
+        RowOptions o;
+        o.description = localize("Hide the clock, bars, map and item selector in quests. Shortcut: ") +
+            (key.empty() ? localize("none: set it in Controls") : key);
+        if (toggle_row("Hide HUD", gpu::hud::hidden(), o)) gpu::hud::toggle();
+    }
+    {
+        const bool disabled = !gpu::hud::available() || !gpu::hud::layout_enabled();
+        const std::string note = !gpu::hud::layout_enabled() ? "Disabled by MHP3RD_HUD_LAYOUT"
+            : !gpu::hud::available()                         ? "This game version is not supported"
+                                                             : "";
+        const bool hidden = gpu::hud::hidden();
+        if (button_row("Edit HUD Layout",
+                {disabled || hidden, hidden && !disabled ? "HUD is hidden" : note,
+                    "Move and resize the three quest HUD blocks with pointer, touch, keyboard or gamepad. Enter a quest for a live preview."}))
+            open_hud_editor();
+        if (button_row(
+                "Restore HUD Defaults", {disabled, note, "Restore the original quest HUD size and positions."})) {
+            s.hud = {};
+            settings::save();
+        }
+    }
+    section("Quality of Life:");
+    RowOptions loading = options_for("video.fast_loading",
+        "Speeds up loading screens and transitions between areas. Disabled in multiplayer.");
+    if (s.unthrottled && !loading.disabled) {
+        loading.disabled = true;
+        loading.note = "Game speed is Unlimited";
+    }
+    if (toggle_row("Fast Loading", s.fast_loading, loading)) {
+        s.fast_loading = !s.fast_loading;
+        settings::save();
+    }
+
+    section("Singleplayer Only Cheats:");
+    const bool online = adhoc_networking_on() || adhoc_session_active();
+    const auto guarded = [&](RowOptions options) {
+        if (!options.disabled && s.unthrottled) {
+            options.disabled = true;
+            options.note = "Game speed is Unlimited";
+        } else if (!options.disabled && online) {
+            options.disabled = true;
+            options.note = "Single player only";
+        }
+        return options;
+    };
+    static const char *const modes[] = {"Hold", "Toggle", "Off"};
+    const int current = static_cast<int>(s.fast_forward);
+    const std::string key = input::format(s.controls.keys[static_cast<std::size_t>(input::Action::FastForward)]);
+    const std::string help = localize("The game runs faster while its key (") +
+        (key.empty() ? localize("none: set it in Controls") : key) +
+        localize(") is held, or from one press to the next, muted. Single player only.");
+    if (const int delta = choice_row("Fast-Forward", modes[current],
+            guarded(options_for("video.fast_forward", help)))) {
+        if (fast_forward::toggled()) fast_forward::toggle();
+        s.fast_forward = static_cast<fast_forward::Mode>(cycle(current, delta, 3));
+        settings::save();
+    }
+    RowOptions speed_options = guarded(options_for("video.fast_forward_speed",
+        "How many times faster than real time the game runs while it fast-forwards, if the computer keeps up."));
+    if (s.fast_forward == fast_forward::Mode::Off && !speed_options.disabled) {
+        speed_options.disabled = true;
+        speed_options.note = "Fast-forward is off";
+    }
+    int speed = static_cast<int>(s.fast_forward_speed);
+    if (slider_row("Fast-Forward Speed", speed, static_cast<int>(fast_forward::kMinSpeed),
+            static_cast<int>(fast_forward::kMaxSpeed), 1, "%dx", speed_options)) {
+        s.fast_forward_speed = static_cast<std::uint32_t>(speed);
+        settings::save();
+    }
+
+    if (button_row(fast_forward::toggled() ? "Stop Fast-Forward" : "Start Fast-Forward",
+            guarded(options_for("video.fast_forward", "Switches to Toggle mode. Close the menu to resume play.")))) {
+        s.fast_forward = fast_forward::Mode::Toggle;
+        fast_forward::toggle();
+        settings::save();
+    }
+
+    section("Experimental Options:");
+    {
+        RowOptions o = options_for("experimental.free_camera",
+            "Experimental, and it may break or change. F6, or Back and R3 on a gamepad, "
+            "detaches the view from the game's camera and flies it about; the same again gives "
+            "the game's camera back. The game keeps running and gets no input meanwhile. "
+            "What the game does not draw from its own camera's place is missing.");
+        o.help = localize(o.description) +
+            localize("\n\nOn and Off\nF6; Back and R3"
+                     "\n\nFly\nW A S D; E and Q up and down; left stick, RB and LB"
+                     "\n\nLook\nMouse; right stick"
+                     "\n\nFaster, Slower\nLeft Shift, Left Ctrl; RT, LT"
+                     "\n\nChange Speed\nMouse wheel, + and -; D-pad"
+                     "\n\nPhoto Mode\nP, or Start: the game stands still"
+                     "\n\nStep One Frame (Photo Mode)\n") +
+            binds_of(input::Action::FrameStep) +
+            localize("\n\nBack to the Game's Camera\nR, or Y"
+                     "\n\nScreenshot\n") +
+            binds_of(input::Action::Screenshot);
+        if (toggle_row("Free Camera", s.free_camera, o)) {
+            s.free_camera = !s.free_camera;
+            settings::save();
+        }
+    }
+    if (s.free_camera && button_row(camera::free_camera_active() ? "Leave Free Camera" : "Start Free Camera",
+            {false, {}, "Move with the stick, drag to look around, use R/L to ascend or descend. Return here to exit."})) {
+        camera::request_free_camera_toggle();
+        close_ = true;
+    }
+    {
+        RowOptions o = options_for("experimental.free_camera_speed",
+            "How fast the free camera flies, in the game's units a second. The mouse "
+            "wheel, + and -, and the D-pad change it in flight.");
+        if (!s.free_camera && !o.disabled) {
+            o.disabled = true;
+            o.note = "Free camera is off";
+        }
+        int speed = static_cast<int>(std::lround(s.free_camera_speed));
+        if (slider_row("Free Camera Speed", speed, 50, 5000, 50, "%d/s", o)) {
+            s.free_camera_speed = static_cast<float>(speed);
+            settings::save();
+        }
+    }
+    {
+        RowOptions o = options_for("experimental.free_camera_hide_hud",
+            "Hides the game's HUD and name tags while the free camera flies or holds a "
+            "picture: they belong to the game's own view.");
+        if (!s.free_camera && !o.disabled) {
+            o.disabled = true;
+            o.note = "Free camera is off";
+        }
+        if (toggle_row("Hide the HUD While Flying", s.free_camera_hide_hud, o)) {
+            s.free_camera_hide_hud = !s.free_camera_hide_hud;
+            settings::save();
+        }
+    }
+
+    section("Reset to Defaults:");
+    if (button_row("Restore QoL Defaults", {false, {}, "Every setting on this page back to how MHP2G-Relink ships."})) {
+        const settings::Settings &defaults = settings::defaults();
+        if (fast_forward::toggled()) fast_forward::toggle();
+        if (!settings::overridden_by("input.lock_on")) s.lock_on = defaults.lock_on;
+        if (!settings::overridden_by("input.lock_on_marker")) s.lock_on_marker = defaults.lock_on_marker;
+        camera::free_camera_leave();
+        if (!settings::overridden_by("experimental.free_camera")) s.free_camera = defaults.free_camera;
+        if (!settings::overridden_by("experimental.free_camera_speed")) s.free_camera_speed = defaults.free_camera_speed;
+        if (!settings::overridden_by("experimental.free_camera_hide_hud")) s.free_camera_hide_hud = defaults.free_camera_hide_hud;
+        gpu::hud::set_hidden(false);
+        s.hud = {};
+        if (!settings::overridden_by("qol.damage_numbers")) s.damage_numbers = defaults.damage_numbers;
+        if (!settings::overridden_by("qol.monster_hp")) s.monster_hp = defaults.monster_hp;
+        s.monster_hp_x = defaults.monster_hp_x;
+        s.monster_hp_y = defaults.monster_hp_y;
+        s.monster_hp_scale = defaults.monster_hp_scale;
+        if (!settings::overridden_by("video.fast_loading")) s.fast_loading = defaults.fast_loading;
+        if (!settings::overridden_by("video.fast_forward")) s.fast_forward = defaults.fast_forward;
+        if (!settings::overridden_by("video.fast_forward_speed")) s.fast_forward_speed = defaults.fast_forward_speed;
+        settings::save();
+    }
+}
+
+void Menu::system() {
+    if (texture_pack_screen(back_)) return;
+    if (save_screen(back_)) {
+        if (take_restart_request()) {
+            install::request_restart_on_exit();
+            quit_ = true;
+            close_ = true;
+        }
+        return;
+    }
+    settings::Settings &s = settings::current();
+    section("Interface:");
+    {
+        const auto available = localization::languages();
+        int index = 0;
+        for (std::size_t i = 0; i < available.size(); ++i)
+            if (available[i].code == s.ui_language) index = static_cast<int>(i);
+        const int delta = choice_row("Interface Language", std::string(available[static_cast<std::size_t>(index)].name),
+            options_for("ui.language",
+                "The language of MHP2G-Relink's menus. Changes immediately; the game's text language is separate."));
+        if (delta != 0) {
+            index = cycle(index, delta, static_cast<int>(available.size()));
+            s.ui_language = available[static_cast<std::size_t>(index)].code;
+            preset_notice_.clear();
+            settings::save();
+        }
+    }
+    section("Hunter Name:");
+    {
+        const bool keyboard = s.name_entry == settings::NameEntry::Keyboard;
+        if (choice_row("When the Game Asks for a Name", keyboard ? "On-screen keyboard" : "Use the name below",
+                options_for("input.name_entry",
+                    "On-screen keyboard: type the name with the gamepad or the keyboard while the "
+                    "game waits. Otherwise the name below is given at once."))) {
+            s.name_entry = keyboard ? settings::NameEntry::Fixed : settings::NameEntry::Keyboard;
+            settings::save();
+        }
+    }
+    if (text_row("name", "Hunter Name", s.name, kHunterNameLength, false, hunter_name_character,
+            options_for("input.name",
+                "Given when the game asks for a name and the on-screen keyboard is "
+                "off, and to other players when the network nickname is empty. "
+                "Letters, digits, spaces and simple punctuation.")))
+        settings::save();
+
+    std::string data_dir;
+    try {
+        data_dir = install::path_to_utf8(install::user_data_directory());
+    } catch (const std::exception &e) {
+        data_dir = e.what();
+    }
+    section("Game:");
+    if (button_row("Resume", {false, {}, "Back to the game."})) close_ = true;
+    if (button_row("Take a Screenshot",
+            {false, {},
+                localize("Saves the game's picture behind the menu, at the size it is drawn at, as a PNG in "
+                         "the screenshots folder. In play: ") +
+                    binds_of(input::Action::Screenshot) + "."})) {
+        const std::string where = take_screenshot();
+        screenshot_path_ = where.empty() ? localize("Not saved: no game picture yet") : where;
+    }
+    if (!screenshot_path_.empty()) info_row("Screenshot", screenshot_path_);
+#if !defined(MHP3RD_ANDROID_APP)
+    if (button_row("Open the Screenshots Folder", {false, {}, "Show the screenshots in the file manager."})) {
+        try {
+            std::error_code ec;
+            const std::filesystem::path folder = screenshot::folder();
+            std::filesystem::create_directories(folder, ec);
+            if (!SDL_OpenURL(folder_url(folder).c_str()))
+                std::cout << "[menu] cannot open " << path_to_utf8(folder) << ": " << SDL_GetError() << "\n";
+        } catch (const std::exception &e) {
+            std::cout << "[menu] cannot open the screenshots folder: " << e.what() << "\n";
+        }
+    }
+#endif
+    if (toggle_row("Pause the Game When the Menu Opens", s.menu_pause,
+            options_for("ui.menu_pause",
+                "On: the game stops while this menu is open. Off: it keeps running "
+                "and playing sound behind the menu, which takes all input. Applies "
+                "the next time the menu opens."))) {
+        s.menu_pause = !s.menu_pause;
+        settings::save();
+    }
+    if (toggle_row("Pause During Multiplayer", s.menu_pause_multiplayer,
+            options_for("ui.menu_pause_multiplayer",
+                "In ad hoc play the game keeps running behind the menu unless this is on: a paused "
+                "game stops answering the other players and can drop a quest. Applies the next time "
+                "the menu opens."))) {
+        s.menu_pause_multiplayer = !s.menu_pause_multiplayer;
+        settings::save();
+    }
+
+    if (button_row(
+            "Quit Game", {false, {}, "Close MHP2G-Relink. Progress since your last save is lost."}, colors::kDanger))
+        confirm_ = Confirm::Quit;
+
+    section("Game Data:");
+#if !defined(MHP3RD_ANDROID_APP)
+    if (button_row("Open the Data Folder", {false, {}, "Show MHP2G-Relink's data folder in the file manager."})) {
+        if (!SDL_OpenURL(folder_url(path_from_utf8(data_dir)).c_str()))
+            std::cout << "[menu] cannot open " << data_dir << ": " << SDL_GetError() << "\n";
+    }
+#endif
+    if (button_row("Set Up Game Data Again…",
+            {false, {}, "Choose the disc image again, for example after moving it. The game closes first."}))
+        confirm_ = Confirm::Setup;
+    texture_pack_data_rows();
+
+#if defined(MHP3RD_ANDROID_APP)
+    // An Android app's data folder is out of the file manager's reach; its
+    // log goes where the player picks instead, to send with a report.
+    (void)data_dir;
+    if (button_row("Save the Log…",
+            {false, {},
+                "Copies MHP2G-Relink's logs (this run's, the previous run's, the last "
+                "error's and the logs folder) to a folder you pick, to send with a "
+                "problem report."})) {
+        const auto saved = android::save_logs(install::user_data_directory(),
+            "MHP2G-Relink log " + savedata::timestamp_for_path(std::chrono::system_clock::now()));
+        if (saved) saved_log_path() = saved->error.empty() ? saved->where : localize("Not saved: ") + saved->error;
+    }
+    if (!saved_log_path().empty()) info_row("Log", saved_log_path());
+#endif
+    section("Saves:");
+    save_rows();
+
+    section("About:");
+    info_row("MHP2G-Relink", std::string(kYakumoVersion));
+    info_row("Original Project", "Yakumo / TeamGDB");
+    info_row("Original Authors", "MHunterG, mojitosunrise");
+    info_row("Modified by", "faltflish");
+    info_row("Game", std::string(install::kGameTitle) + " (" + install::kDiscIdDisplay + ")");
+    {
+        std::string where = data_dir;
+        try {
+            if (install::data_directory().source == install::DataSource::Portable) where += localize("  (portable)");
+        } catch (const std::exception &) {
+        }
+        info_row("Data folder", where);
+    }
+    if (!savedata::memory_stick().empty())
+        info_row("Saves folder", install::path_to_utf8(savedata::memory_stick() / "PSP" / "SAVEDATA"));
+    info_row("Graphics", localize("Vulkan on ") + renderer().device_name());
+    info_row("Interface", std::string("Dear ImGui ") + IMGUI_VERSION);
+}
+
+// The quit and setup confirmations. False when the menu should close.
+bool Menu::confirm_dialog() {
+    if (confirm_ != Confirm::None && !ImGui::IsPopupOpen("##confirm")) ImGui::OpenPopup("##confirm");
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f}, ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({std::min(io.DisplaySize.x * 0.9f, font * 26.0f), 0.0f}, ImGuiCond_Always);
+    bool keep_open = true;
+    confirm_opened_ = false;
+    if (ImGui::BeginPopupModal(
+            "##confirm", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+        if (confirm_ == Confirm::None) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return true;
+        }
+        confirm_opened_ = true;
+        if (confirm_ == Confirm::DeletePreset) {
+            settings::Settings &s = settings::current();
+            heading(localize("Delete the preset ") + s.control_preset.user + "?");
+            paragraph("Its bindings are lost, and the Default preset is chosen.", colors::kTextDim);
+            ImGui::Dummy({0.0f, font * 0.6f});
+            const float gap = font * 0.6f;
+            const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+            if (big_button("Delete", width, true)) {
+                std::erase_if(
+                    s.user_presets, [&](const input::UserPreset &p) { return p.name == s.control_preset.user; });
+                settings::choose_preset(s, {input::Preset::Default, {}});
+                preset_notice_.clear();
+                settings::save();
+                confirm_ = Confirm::None;
+            }
+            ImGui::SameLine(0.0f, gap);
+            if (big_button("Cancel", width)) confirm_ = Confirm::None;
+            ImGui::SetItemDefaultFocus();
+            ImGui::Dummy({0.0f, font * 0.2f});
+            ImGui::Dummy({0.0f, 0.0f});
+            hints({{Control::Confirm, "Select"}, {Control::Back, "Cancel"}});
+            if (confirm_ == Confirm::None) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return true;
+        }
+        const bool quit = confirm_ == Confirm::Quit;
+        heading(quit ? "Quit the game?" : "Set up game data again?");
+        paragraph(quit ? "Progress since your last save is lost."
+                       : "MHP2G-Relink closes the game and opens the setup, where you choose the disc image again. "
+                         "Progress since your last save is lost.",
+            colors::kTextDim);
+        ImGui::Dummy({0.0f, font * 0.6f});
+        const float gap = font * 0.6f;
+        const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+        if (big_button(quit ? "Quit" : "Close and set up", width, true)) {
+            if (!quit) install::request_setup_on_exit();
+            quit_ = true;
+            keep_open = false;
+        }
+        ImGui::SameLine(0.0f, gap);
+        if (big_button("Cancel", width)) confirm_ = Confirm::None;
+        // Cancel is the safe default.
+        ImGui::SetItemDefaultFocus();
+        ImGui::Dummy({0.0f, font * 0.2f});
+        ImGui::Dummy({0.0f, 0.0f});
+        hints({{Control::Confirm, "Select"}, {Control::Back, "Cancel"}});
+        if (confirm_ == Confirm::None || !keep_open) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    return keep_open;
+}
+
+// Seconds the menu hint has left, or a negative number once it is gone.
+double hint_seconds_left() {
+    static const Clock::time_point first_frame = Clock::now();
+    return kHintSeconds - std::chrono::duration<double>(Clock::now() - first_frame).count();
+}
+
+// The hint shown over the game until the menu has been opened once.
+void draw_hint(double seconds_left) {
+    Layer &layer = Layer::get();
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = layer.font_size();
+    const float alpha = static_cast<float>(std::clamp(seconds_left, 0.0, 1.0));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.8f, font * 0.5f});
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y - font}, ImGuiCond_Always, {0.5f, 1.0f});
+    ImGui::Begin("##hint", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    hints({{Control::Menu, "Settings and pause"}});
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
+// Set once the menu has been opened with a GPU problem on screen: the
+// player has seen it, and the menu is where the log is saved.
+bool &gpu_problem_seen() {
+    static bool seen = false;
+    return seen;
+}
+
+// What the renderer found wrong with the GPU (VulkanRenderer::gpu_problem),
+// at the top of the screen until the menu is opened: without it a player
+// would see a black screen and nothing else.
+void draw_gpu_problem(const std::string &problem) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    const float width = std::min(io.DisplaySize.x - font * 2.0f, font * 34.0f);
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, font * 0.5f}, ImGuiCond_Always, {0.5f, 0.0f});
+    ImGui::SetNextWindowSize({width, 0.0f}, ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.85f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.8f, font * 0.5f});
+    ImGui::Begin("##gpu_problem", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(localize("Graphics problem").c_str());
+    ImGui::TextUnformatted(problem.c_str());
+    ImGui::TextUnformatted(
+        localize("Open the menu and choose System > Save the log. Video > GPU compatibility may help. This note "
+                 "closes when the menu opens.")
+            .c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
+// The network overlay: a few lines in the top-right corner.
+void draw_network_overlay() {
+    const adhoc::Diagnostics d = adhoc::Client::get().diagnostics();
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    ImGui::SetNextWindowPos({io.DisplaySize.x - font * 0.5f, font * 0.5f}, ImGuiCond_Always, {1.0f, 0.0f});
+    ImGui::SetNextWindowBgAlpha(0.7f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.5f, font * 0.3f});
+    ImGui::Begin("##network", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::SetWindowFontScale(0.75f);
+    ImGui::TextUnformatted(connection_text(d).c_str());
+    if (adhoc_hosting())
+        ImGui::TextUnformatted((localize("Hosting: ") + players_text(adhoc_host_status().players.size())).c_str());
+    ImGui::TextUnformatted((localize("Group: ") + group_text(d)).c_str());
+    for (const adhoc::PeerSummary &peer : d.peers)
+        ImGui::TextUnformatted(("  " + peer.nickname +
+            (peer.last_heard_ms ? "  " + format_duration(*peer.last_heard_ms) : std::string("  -")))
+                .c_str());
+    std::size_t streams = 0;
+    for (const adhoc::SocketSummary &socket : d.sockets)
+        if (socket.kind != "PDP" && socket.state == "established") ++streams;
+    ImGui::TextUnformatted((localize("Links ") + std::to_string(d.relay_links_up) + "/" +
+        std::to_string(d.relay_links_wanted) + localize(", streams ") + std::to_string(streams))
+            .c_str());
+    ImGui::TextUnformatted(("/s " + traffic_text(d.per_second)).c_str());
+    if (d.dropped != 0u || d.timeouts != 0u)
+        ImGui::TextUnformatted(
+            (localize("Dropped ") + std::to_string(d.dropped) + localize(", timeouts ") + std::to_string(d.timeouts))
+                .c_str());
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
+// The free camera's indicator: one small line at the top while it flies.
+// Left out of window captures, which are for pictures of the game; the game
+// frame captures never have the interface in them.
+void draw_free_camera_indicator(const camera::FreeCameraStatus &status) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, font * 0.4f}, ImGuiCond_Always, {0.5f, 0.0f});
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.5f, font * 0.2f});
+    ImGui::Begin("##freecam", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::SetWindowFontScale(0.7f);
+    char text[160];
+    const auto hint = status.moved_draws == 0u && status.other_draws != 0u ? "No camera in this scene"
+        : "Exit via QoL, F6 or Back+R3";
+    std::snprintf(text, sizeof(text), "%s  %.0f/s  %s", localize(status.paused ? "Photo Mode" : "Free Camera").c_str(),
+        static_cast<double>(status.speed), localize(hint).c_str());
+    ImGui::TextUnformatted(text);
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
+// While the game fast-forwards: two arrowheads and the speed, small, in the
+// top-right corner. Drawn by the interface, so it is never part of the game's
+// own frames (MHP3RD_SCREENSHOT_DIR).
+void draw_fast_forward() {
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    ImGui::SetNextWindowPos({io.DisplaySize.x - font * 0.5f, font * 0.5f}, ImGuiCond_Always, {1.0f, 0.0f});
+    ImGui::SetNextWindowBgAlpha(0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.4f, font * 0.2f});
+    ImGui::Begin("##fast_forward", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::SetWindowFontScale(0.75f);
+    const float height = ImGui::GetTextLineHeight();
+    const float size = height * 0.6f;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+    const float top = at.y + (height - size) * 0.5f;
+    for (int i = 0; i < 2; ++i) {
+        const float left = at.x + static_cast<float>(i) * size * 0.8f;
+        draw->AddTriangleFilled({left, top}, {left + size * 0.8f, top + size * 0.5f}, {left, top + size}, ink);
+    }
+    ImGui::Dummy({size * 1.6f + height * 0.25f, height});
+    ImGui::SameLine(0.0f, 0.0f);
+    char text[16];
+    std::snprintf(text, sizeof(text), "%.0fx", fast_forward::speed());
+    ImGui::TextUnformatted(text);
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
+// A note over the game (show_note): the text and when it goes.
+struct Note {
+    std::string text;
+    Clock::time_point until{};
+};
+Note &note() {
+    static Note value;
+    return value;
+}
+constexpr std::chrono::milliseconds kNoteTime{3000};
+
+struct GpuCompatNotice {
+    std::optional<settings::GpuCompat> activation;
+    Clock::time_point until{};
+};
+GpuCompatNotice &gpu_compat_notice() {
+    static GpuCompatNotice value;
+    return value;
+}
+constexpr std::chrono::seconds kGpuCompatNoticeTime{8};
+
+void draw_gpu_compat_notice(const GpuCompatNotice &notice) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    const float left = std::chrono::duration<float>(notice.until - Clock::now()).count();
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y - font * 3.0f}, ImGuiCond_Always, {0.5f, 1.0f});
+    ImGui::SetNextWindowSize({std::min(io.DisplaySize.x - font * 2.0f, font * 34.0f), 0.0f}, ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.85f);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::clamp(left * 2.0f, 0.0f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.8f, font * 0.5f});
+    ImGui::Begin("##gpu_compat_notice", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(localize(notice.activation == settings::GpuCompat::Auto
+            ? "MHP2G-Relink: GPU Compatibility enabled automatically (Auto)"
+            : "MHP2G-Relink: GPU Compatibility enabled (On)")
+            .c_str());
+    ImGui::TextUnformatted(
+        localize("May reduce performance. Review this setting in Video > GPU Compatibility.").c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
+// The note, small, at the bottom of the window, fading out in its last half
+// second.
+void draw_note(const Note &n) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    const float left = std::chrono::duration<float>(n.until - Clock::now()).count();
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y - font * 0.6f}, ImGuiCond_Always, {0.5f, 1.0f});
+    ImGui::SetNextWindowBgAlpha(0.7f * std::clamp(left * 2.0f, 0.0f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.5f, font * 0.25f});
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::clamp(left * 2.0f, 0.0f, 1.0f));
+    ImGui::Begin("##note", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::SetWindowFontScale(0.7f);
+    ImGui::PushTextWrapPos(io.DisplaySize.x * 0.9f);
+    ImGui::TextUnformatted(localize(n.text).c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
+// For a moment after the HUD is hidden or shown (gpu/game_hud.hpp): a short
+// line at the top, fading out. Left out of window captures, as the free
+// camera's line is.
+void draw_hud_note(double seconds_left, bool below_free_camera) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const float font = Layer::get().font_size();
+    const float alpha = static_cast<float>(std::clamp(seconds_left / 0.4, 0.0, 1.0));
+    // Under the free camera's line when that is up.
+    const float top = below_free_camera ? font * 1.9f : font * 0.5f;
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, top}, ImGuiCond_Always, {0.5f, 0.0f});
+    ImGui::SetNextWindowBgAlpha(0.5f * alpha);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {font * 0.5f, font * 0.25f});
+    ImGui::Begin("##hud_note", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::SetWindowFontScale(0.75f);
+    const std::string key =
+        input::format(settings::current().controls.keys[static_cast<std::size_t>(input::Action::HideHud)]);
+    std::string text = localize(gpu::hud::note_text());
+    if (!key.empty()) text += " (" + key + ")";
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
+// The menu while it is open over the running game, and a quit chosen in it.
+std::optional<Menu> &menu_over_game_state() {
+    static std::optional<Menu> menu;
+    return menu;
+}
+bool &quit_requested() {
+    static bool requested = false;
+    return requested;
+}
+Clock::time_point &menu_opened_at() {
+    static Clock::time_point opened;
+    return opened;
+}
+
+void note_menu_opened(bool paused) {
+    if (Layer::get().attached() && !Layer::get().renderer().gpu_problem().empty()) gpu_problem_seen() = true;
+    settings::Settings &s = settings::current();
+    if (!s.menu_hint_seen) {
+        s.menu_hint_seen = true;
+        settings::save();
+    }
+    std::cout << (paused ? "[menu] opened; the game is paused" : "[menu] opened; the game keeps running") << std::endl;
+    menu_opened_at() = Clock::now();
+}
+
+void note_menu_closed(bool quit) {
+    const double seconds = std::chrono::duration<double>(Clock::now() - menu_opened_at()).count();
+    char text[64];
+    std::snprintf(text, sizeof(text), "%.1f", seconds);
+    std::cout << "[menu] closed after " << text << " s" << (quit ? "; quitting" : "") << std::endl;
+}
+
+} // namespace
+
+bool attach(gpu::VulkanRenderer &renderer) {
+    const bool attached = Layer::get().attach(renderer);
+    if (attached) gpu_compat_notice() = {};
+    return attached;
+}
+
+void show_note(const std::string &text) {
+    note() = {text, Clock::now() + kNoteTime};
+}
+
+namespace {
+std::optional<std::array<float, 2>> &lock_on_marker_at() {
+    static std::optional<std::array<float, 2>> at;
+    return at;
+}
+
+// Lock-on's marker (camera/lock_on.hpp): a small ring with four ticks over
+// the locked monster, drawn by the interface, never into the game's frames.
+void draw_lock_on_marker(const std::array<float, 2> &at) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const std::array<float, 4> picture = Layer::get().renderer().game_picture();
+    const ImVec2 centre{
+        (picture[0] + at[0] * picture[2]) * io.DisplaySize.x, (picture[1] + at[1] * picture[3]) * io.DisplaySize.y};
+    const float radius = Layer::get().font_size() * 0.55f;
+    ImDrawList *draw = ImGui::GetForegroundDrawList();
+    const ImU32 shadow = IM_COL32(0, 0, 0, 150);
+    const ImU32 ink = IM_COL32(255, 96, 64, 230);
+    for (const auto &[colour, width] : {std::pair{shadow, 4.0f}, std::pair{ink, 2.0f}}) {
+        draw->AddCircle(centre, radius, colour, 24, width);
+        for (int i = 0; i < 4; ++i) {
+            const float dx = i == 0 ? 1.0f : i == 1 ? -1.0f : 0.0f;
+            const float dy = i == 2 ? 1.0f : i == 3 ? -1.0f : 0.0f;
+            draw->AddLine({centre.x + dx * radius * 0.55f, centre.y + dy * radius * 0.55f},
+                {centre.x + dx * radius * 1.45f, centre.y + dy * radius * 1.45f}, colour, width);
+        }
+    }
+}
+} // namespace
+
+void set_lock_on_marker(std::optional<std::array<float, 2>> at) {
+    lock_on_marker_at() = at;
+}
+
+std::string take_screenshot() {
+    Layer &layer = Layer::get();
+    if (!layer.attached()) return {};
+    std::vector<std::uint8_t> pixels;
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    // The render target the game flipped to last. When the HUD is hidden
+    // (#184) its draws never reach that target, so the picture has none.
+    if (!layer.renderer().read_frame(pixels, width, height)) {
+        std::cout << "[screenshot] no game picture to save yet" << std::endl;
+        show_note("No game picture to save yet");
+        return {};
+    }
+    std::filesystem::path path;
+    try {
+        path = screenshot::free_path(screenshot::folder(), std::chrono::system_clock::now());
+    } catch (const std::exception &e) {
+        std::cout << "[screenshot] not saved: " << e.what() << std::endl;
+        show_note(localize("Screenshot not saved: ") + e.what());
+        return {};
+    }
+    const std::string where = install::path_to_utf8(path);
+    std::cout << "[screenshot] taking " << width << "x" << height << " -> " << where << std::endl;
+    screenshot::save_png_later(path, std::move(pixels), width, height);
+    show_note(localize("Screenshot saved to ") + where);
+    return where;
+}
+
+namespace {
+struct AdaptiveWeaponNotice {
+    std::optional<input::touch::AttackProfile> seen;
+    bool open{}, owns_input{};
+};
+AdaptiveWeaponNotice &adaptive_weapon_notice() {
+    static AdaptiveWeaponNotice notice;
+    return notice;
+}
+void update_adaptive_weapon_notice(bool menu) {
+    auto &notice = adaptive_weapon_notice();
+    auto &layer = Layer::get();
+    const auto &player = settings::current();
+    const bool adaptive = player.touch_controls && player.touch_layout == settings::TouchLayout::Adaptive;
+    const auto &controls = layer.renderer().adaptive_touch_controls();
+    const auto profile = controls.weapon_profile();
+    if (!adaptive || input::touch::weapon_profile(profile)) {
+        notice.seen.reset();
+        notice.open = false;
+    } else if (profile == input::touch::AttackProfile::Off) {
+        // Equipment can disappear briefly while loading. Keep a dismissed class
+        // remembered so a scene transition cannot turn into another warning.
+        notice.open = false;
+    } else if (notice.seen != profile) {
+        notice.seen = profile;
+        notice.open = true;
+    }
+    const bool interactive = notice.open && !menu;
+    if (interactive && !notice.owns_input) {
+        layer.renderer().set_game_input(false);
+        layer.set_interactive(true);
+        notice.owns_input = true;
+    } else if (!interactive && notice.owns_input) {
+        if (!menu) {
+            layer.set_interactive(false);
+            layer.renderer().set_game_input(true);
+        }
+        notice.owns_input = false;
+    }
+}
+void draw_adaptive_weapon_notice() {
+    auto &notice = adaptive_weapon_notice();
+    auto &layer = Layer::get();
+    const auto &io = ImGui::GetIO();
+    ImGui::SetNextWindowPos({io.DisplaySize.x * .5f, io.DisplaySize.y * .5f}, ImGuiCond_Always, {.5f, .5f});
+    ImGui::SetNextWindowSize({std::min(io.DisplaySize.x * .9f, layer.font_size() * 25.f), 0}, ImGuiCond_Always);
+    ImGui::SetNextWindowFocus();
+    ImGui::Begin("##adaptive_weapon_notice", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::TextUnformatted(localize("Adaptive Controls").c_str());
+    ImGui::Separator();
+    ImGui::PushTextWrapPos();
+    ImGui::Text(
+        localize("Adaptive does not support %s yet. Touch controls for this weapon are hidden during quests.").c_str(),
+        localize(adaptive_profile_name(*notice.seen)).c_str());
+    ImGui::TextUnformatted(
+        localize("Choose a supported weapon, or switch to the PSP or Action touch layout in Controls.").c_str());
+    ImGui::PopTextWrapPos();
+    if (big_button("Close", ImGui::GetContentRegionAvail().x, true) || layer.take_back()) notice.open = false;
+    ImGui::SetItemDefaultFocus();
+    ImGui::End();
+    if (!notice.open) {
+        notice.owns_input = false;
+        layer.set_interactive(false);
+        layer.renderer().set_game_input(true);
+    }
+}
+} // namespace
+
+void draw_over_game() {
+    Layer &layer = Layer::get();
+    if (!layer.attached()) return;
+    script::tick();
+    std::optional<Menu> &menu = menu_over_game_state();
+    // The game's keyboard request: drawn over every game frame until done. A
+    // keyboard opened from the menu over the running game is the menu's.
+    if (text_input_open() && !menu) {
+        layer.begin_frame();
+        text_input_frame();
+        layer.end_frame();
+        return;
+    }
+    if (const auto activation = layer.renderer().take_gpu_compat_activation();
+        activation && std::getenv("MHP3RD_NO_GPU_COMPAT_NOTICE") == nullptr)
+        gpu_compat_notice() = {activation, Clock::now() + kGpuCompatNoticeTime};
+    const bool compat_noted = gpu_compat_notice().activation && Clock::now() < gpu_compat_notice().until;
+    update_adaptive_weapon_notice(menu.has_value());
+    const bool adaptive_notice = !menu && adaptive_weapon_notice().open;
+    const double hint_left = menu || settings::current().menu_hint_seen ? -1.0 : hint_seconds_left();
+    const bool overlay = network_overlay();
+    const bool combat = !menu && !layer.renderer().window_capture_pending() && !gpu::hud::active() &&
+        (settings::current().damage_numbers || settings::current().monster_hp != settings::MonsterHp::Off);
+    if (!combat && !layer.renderer().window_capture_pending()) clear_combat_overlay();
+    const bool touch = !menu && layer.renderer().touch_controls_visible();
+    const std::string gpu_problem = menu || gpu_problem_seen() ? std::string() : layer.renderer().gpu_problem();
+    const camera::FreeCameraStatus free_camera = camera::free_camera_status();
+    const bool flying = free_camera.active && !menu && !layer.renderer().window_capture_pending();
+    const bool fast = !menu && fast_forward::active();
+    const bool noted =
+        !note().text.empty() && Clock::now() < note().until && !layer.renderer().window_capture_pending();
+    const double hud_note = menu || layer.renderer().window_capture_pending() ? 0.0 : gpu::hud::note_seconds_left();
+    const std::optional<std::array<float, 2>> marker = menu || gpu::hud::active() || free_camera.active
+        ? std::nullopt : lock_on_marker_at();
+    if (hint_left <= 0.0 && !overlay && !menu && !touch && gpu_problem.empty() && !flying && !fast && !noted &&
+        !compat_noted && !adaptive_notice && hud_note <= 0.0 && !marker && !combat)
+        return;
+    layer.begin_frame();
+    if (combat) draw_combat_overlay();
+    if (marker) draw_lock_on_marker(*marker);
+    if (noted) draw_note(note());
+    if (compat_noted) draw_gpu_compat_notice(gpu_compat_notice());
+    if (flying) draw_free_camera_indicator(free_camera);
+    if (touch) {
+        const settings::Settings &player = settings::current();
+        if (player.touch_layout == settings::TouchLayout::Adaptive)
+            draw_adaptive_controls(layer.renderer().adaptive_touch_controls(), player.touch_opacity, SDL_GetTicks());
+        else if (player.touch_layout == settings::TouchLayout::Action)
+            draw_action_controls(layer.renderer().action_touch_controls(), player.touch_opacity, SDL_GetTicks());
+        else
+            draw_touch_controls(layer.renderer().touch_controls(), player.touch_opacity);
+    }
+    if (hint_left > 0.0) draw_hint(hint_left);
+    if (!gpu_problem.empty()) draw_gpu_problem(gpu_problem);
+    if (overlay) draw_network_overlay();
+    if (fast) draw_fast_forward();
+    if (hud_note > 0.0) draw_hud_note(hud_note, flying);
+    if (adaptive_notice) draw_adaptive_weapon_notice();
+    if (menu && !menu->frame()) {
+        const bool quit = menu->quit() || layer.window_closed();
+        menu.reset();
+        layer.set_interactive(false);
+        layer.renderer().set_game_input(true);
+        note_menu_closed(quit);
+        if (quit) quit_requested() = true;
+    }
+    layer.end_frame();
+}
+
+bool menu_pauses() {
+    const settings::Settings &s = settings::current();
+    return adhoc_session_active() ? s.menu_pause_multiplayer : s.menu_pause;
+}
+
+void open_menu_over_game() {
+    std::optional<Menu> &menu = menu_over_game_state();
+    if (menu) return;
+    Layer &layer = Layer::get();
+    note_menu_opened(false);
+    layer.renderer().set_game_input(false);
+    layer.set_interactive(true);
+    menu.emplace(false);
+}
+
+bool menu_over_game() {
+    return menu_over_game_state().has_value();
+}
+
+bool take_quit_request() {
+    return std::exchange(quit_requested(), false);
+}
+
+bool menu_requested() {
+    Layer &layer = Layer::get();
+    if (!layer.attached() || text_input_open()) return false;
+    if (adaptive_weapon_notice().open) {
+        if (layer.take_menu_toggle() || layer.take_back()) adaptive_weapon_notice().open = false;
+        return false;
+    }
+    // The on-screen menu button, then Esc or L3+R3.
+    const bool touched = layer.renderer().take_touch_menu();
+    return layer.take_menu_toggle() || touched;
+}
+
+bool run_menu(const std::function<void()> &refresh_game) {
+    Layer &layer = Layer::get();
+    note_menu_opened(true);
+    layer.renderer().set_game_input(false);
+    layer.set_interactive(true);
+    Menu menu(true);
+    const bool window_open = layer.run(
+        [&] {
+            const bool keep = menu.frame();
+            if (refresh_game) refresh_game();
+            return keep;
+        },
+        true);
+    layer.set_interactive(false);
+    layer.renderer().set_game_input(true);
+    note_menu_closed(menu.quit());
+    return window_open && !menu.quit();
+}
+
+} // namespace mhp3rd::ui

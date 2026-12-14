@@ -1,0 +1,342 @@
+{
+  "profiles/mhp3rd/host/audio/audio_sink.hpp": {
+    "sha256": "8567e9ef3cb07f9eba8fcd1a2bb24931dc1cea549d46b3af46cb9b3dacc45fbc",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/settings/settings.hpp": {
+    "sha256": "27202b74f0e31f994ed326302c60435a365023044527648df13503ea944902d5",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/perf/perf_overlay.hpp": {
+    "sha256": "48d8fd2b2912a0231e0d8293bf0f9027a091235c0bae95d68845a6d4a058bc79",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/app_paths.hpp": {
+    "sha256": "17ac7c479a32e74dc2b1e80cce27db2e2d601cfdac31926a25006d5528eba4c9",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/mods/mhp3rd_mods.hpp": {
+    "sha256": "f9167beb23f644a3eea5f4fc88b3e88343a792a921812510760a6cf23fa83c89",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/platform/android_documents.hpp": {
+    "sha256": "a8315dfb60b87bfd89c7860ad49bf380f0763ef276517fe2187c6b25c6ab102a",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/translation_screen.hpp": {
+    "sha256": "e55cdb8c8f28548d5e409e1295357819ac84b2858482ce7e60b0c5a1353040d2",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/fonts/game_font.hpp": {
+    "sha256": "9223159afa8d5a6a8abd8de9847bdf72bec22c45ee24ecad398ebf6df2ef2e2d",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/platform/android_jni.hpp": {
+    "sha256": "37be29a64d74990724f832706414997bca88ccf277b1b4e35f4e0132510ea91d",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/mods_screen.hpp": {
+    "sha256": "97759551dd1168a8ef3661dabda2ea4419bc079586be6d91a39c38a11c66b6bd",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/touch_editor.hpp": {
+    "sha256": "43177edc1f48321d457195b078ca235bcabe3a2d8dac69ac525937bfaca6ca5d",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/touch_overlay.hpp": {
+    "sha256": "ae5d6037cd35c2767930c3d9273196f19564105cedc0caeb71ed9d6da90f87e8",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/layered_armor_screen.hpp": {
+    "sha256": "61a2f0c3478ed10402ca8a33e514affb10a7036eb4dd97755041e5c970645721",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/platform/android_display.hpp": {
+    "sha256": "90e5ee597fbc6e1b5f91702c3fc588813a1065be286e1c415b2ec82107336843",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/camera/game_camera.hpp": {
+    "sha256": "224909da844c892fd564054fd66da0a4eb708b2a3b8527be4643ffcc9cefdcdb",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/debug/game_state.hpp": {
+    "sha256": "958d0b370bbbb33fdb31c7caee12726eef14ef16d8967604be95ba014fd17009",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/input_script.hpp": {
+    "sha256": "68d61cf3e90826eaa3ca013eb65f166436a81b4777cd9cf83c45878ef97f5e94",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/texture_pack_screen.hpp": {
+    "sha256": "fb3c02e76f015d3c53fa86f3f76b5178889a9c7aa252d94357f4dc6903606a24",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/widgets.hpp": {
+    "sha256": "aca44f4799f11a6294fff441607bc311c104ee50c0249fba4a50ff5f1bea6410",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/gpu/game_hud.hpp": {
+    "sha256": "a60ac56430a96bb0b205b8001b20dc51d16c67329c87b0efd4c6df592bab8caa",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/gpu/hud_packets.hpp": {
+    "sha256": "b3c85c62ffdefc216816fb8056f8470f153e957b2b9fea12f88caea54a7e51ca",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/hud_editor.hpp": {
+    "sha256": "2f8876d4c41f4c9d62df75dfa51391b5d9ac7cb6cf4f903d00d7f5a9cf95e07d",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/ui.hpp": {
+    "sha256": "7e876045929b8a83f9c7bfbc846d5a5bef11c9602da8548130414531ba80e6ac",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/adhoc/client.hpp": {
+    "sha256": "e4d5852adef895bc3e10a4c005cc894a81eb07779d8c90ae804610bb0458735e",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/adhoc/discovery.hpp": {
+    "sha256": "9d2d3638d34e639bcbea82cdd94fe1632554176978e64ec5ffc1e66c3b965e5b",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/adhoc/server.hpp": {
+    "sha256": "2f8a19a43dd3409048d082584df0de6e0a268c4391157ba5c81a8039c2e7031f",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/adhoc/session.hpp": {
+    "sha256": "ac79b740596caa7837bda631c59127f1345500b975309d959d978f3354de3453",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/debug/debug_tools.hpp": {
+    "sha256": "1dc65fe7bb951f1f690bc887da60147c4ba795c49726faba837dc2a0b8d430af",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/input/adaptive_attack.hpp": {
+    "sha256": "ac011ca50366bba970696934b917d9702e1a1fdb72cefd80c901e595dec6ceaa",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/touch_icons_data.hpp": {
+    "sha256": "a12ca7e4f0cb76bdf67348bc6a8cb1693eddf56e9ef949694c970c0f42519e64",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/controllers_screen.hpp": {
+    "sha256": "95384360d261fd72262b2045461788da0e63f53a92bc058856a6dd69a31668e7",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/save_screen.hpp": {
+    "sha256": "697198ad2975a5c791ad58404863fe0e06af177285b3b257cb78c0441e7433a7",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "include/psprecomp/function_registration.hpp": {
+    "sha256": "0851bd35a8cbd9ad285ca9eb6efadef3127f24a8cdb2e2e5b62b3f349be9dbaa",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/game/damage_hook.hpp": {
+    "sha256": "97063815e4afae4892cb28a180cd0de491935b0712766087d0f8896607127c4b",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/game/damage_numbers.hpp": {
+    "sha256": "8c955ee6a1166715718adc1349414288bd523daab5f57a6d87dfdade6ca389ea",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/game/monster_state.hpp": {
+    "sha256": "d943820df8938ba0a9ede5e4c304bd7007fac623950b8d4341cf51b1d26228da",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/combat_overlay.hpp": {
+    "sha256": "9b748b12e78971b6131a552e20ee04aaae1019a0f22200aa1166ea5fc5b90549",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/localization.hpp": {
+    "sha256": "f738a23547ac6130cf0b7b12aa76e5822779a5de52c95c8f02591eedb39b9c84",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/menu_fonts.hpp": {
+    "sha256": "0374039fc98d0a62f7b2fe6b31400802a2be6e11940491509b5100ad3522825f",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/locales/zh_cn.hpp": {
+    "sha256": "51089d1afd4ac606ac549c9f10fd66768531d47eac721d447d13c8a672e282d4",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "include/psprecomp/code_override.hpp": {
+    "sha256": "2e45cef2364b6c47121778dd48ff96d607e1ba1c88aba569ccc05d687b91e1dc",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "include/psprecomp/interpreter.hpp": {
+    "sha256": "0d04d8660e4632643e27702a596f8423d266d9194dd1e90af1433f7ea72ff99f",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/cheats/cwcheat.hpp": {
+    "sha256": "2ad8565e1d9eb92c661a172752a0660107ee144852eae8455e46e6abe75c92a2",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/input/touch_swipe_navigation.hpp": {
+    "sha256": "c247da5ffd7ab200f0bb80c3582d92ac7936c64d3fe2d140362b8038633674da",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/ui/cheats_screen.hpp": {
+    "sha256": "a6aab3a96428eb90d5bf41b691e4d546e796f6714c16fcac3364fe1f80642eea",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "profiles/mhp3rd/host/gpu/screenshot.hpp": {
+    "sha256": "6e88fab57aa253d52d4c00845ff2ec3b994073b659e61c477f54853286337ff0",
+    "reason": "A fingerprint-matched static lexical review found no function-body candidates. This header remains unmeasured; no line-coverage credit is assigned."
+  },
+  "include/psprecomp/decoder.hpp": {
+    "sha256": "528efa95f533679d1c95d6e1d1ec65768449cd2f4522aae970770079ff6df006",
+    "reason": "Reviewed opcode enumeration, instruction fields, and declarations only; decoder contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "include/psprecomp/deflate.hpp": {
+    "sha256": "ae569b0d675c82efb2b9268be3921ed0dcca00051510119d279b972673f2c0a0",
+    "reason": "Reviewed status/result types and the function declaration only; raw-DEFLATE contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "include/psprecomp/nid_registry.hpp": {
+    "sha256": "3d72204ede4798d1ac7710d3b601d5a6aef7beede77be295251534e7e359ffa9",
+    "reason": "Reviewed symbol data and class declarations only; registry contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "include/psprecomp/program_analysis.hpp": {
+    "sha256": "7b5dac64ba08902ac05e7620934b7e3af77930d80a08023ff9418212146be39a",
+    "reason": "Reviewed analysis data types and function declarations only; program-analysis contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "include/psprecomp/sha256.hpp": {
+    "sha256": "f55e327726142c327eb04024abccb8d5c64e43db34d9712012fdc3af18dcc775",
+    "reason": "Reviewed hash function declarations only; hash contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/audio/guest_pcm.hpp": {
+    "sha256": "d6c1e3337eeab355d2ac8729269a71eb387275639e28e57e7b3e6245ef599949",
+    "reason": "Reviewed the staging-function declaration only; guest PCM range and buffer contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/camera/camera_input.hpp": {
+    "sha256": "ede30b313b7cfb92a6b7eb0ddf4ce08ff35998de4f7b5bed4382cff32987cf2e",
+    "reason": "Reviewed input data types and function declarations only; analog-camera contracts exercise the out-of-line input implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/camera/game_aspect.hpp": {
+    "sha256": "a04cc3b6f276328949158f64e75052079b463c590f11391c5d29e96f7ed2f0d9",
+    "reason": "Reviewed signature declarations and interface types only; game-aspect contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/camera/lock_on.hpp": {
+    "sha256": "dd7da05b90b61e5e69eb08ecc0be74b933524c3abbc20673f364ba65c77c2a02",
+    "reason": "Reviewed camera/monster data types, layout constants, and declarations only; lock-on contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/camera_probe.hpp": {
+    "sha256": "1703d18b83555ce49d528d25359cafb688cc45ae6c8ac89424bf2647e39cf83b",
+    "reason": "Reviewed the camera-frame declaration and types only; the renderer/UI camera probe contract exercises the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/debug/debug_console.hpp": {
+    "sha256": "ba9462911f3fdfb46298aaa895113cc4b6b309b881212247e46d5b78fb143e62",
+    "reason": "Reviewed command/frame declarations only; renderer/UI contracts exercise run_command, while the implementation remains subject to the normal diff gate and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/debug/quest_start.hpp": {
+    "sha256": "5b278711c0aca0e090b0cc25ae7439db2fb9f34a284638e092395711c33ae4a8",
+    "reason": "Reviewed quest data, layout constants, and declarations only; debug-tool contracts exercise quest parsing and selection through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/game/equipment_models.hpp": {
+    "sha256": "a0ab933f9910d5f9fd13b0352278f77dd7b0c253c0c4f72ab016837bd416d5a1",
+    "reason": "Reviewed model data types, layout constants, and declarations only; equipment-model contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/game/game_data.hpp": {
+    "sha256": "e413610546b998df5285b359d8a59459ae44f36f1be2448c163d24e50f7b5b2a",
+    "reason": "Reviewed game-data types, address constants, and declarations only; game-data contracts exercise the out-of-line readers and queries, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/game/layered_armor.hpp": {
+    "sha256": "befb30357336e7fb048d7cd2a3aac8b97a4bc98911f72fa3a7bb0f628eb9e1b8",
+    "reason": "Reviewed layout constants, aggregate types, and declarations only; layered-armor model and UI contracts exercise the out-of-line behavior, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/gpu/mmpx.hpp": {
+    "sha256": "6699575fb64cdb2d1f6c78e2535fc25e0577a75d475d7b45388d30e43a7f5818",
+    "reason": "Reviewed the public function declarations only; MMPX contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/gpu/texture_decode.hpp": {
+    "sha256": "eb3fc079b8dc9a31b9b647f72ae8455e87ccc78e6cade73a5747842642c174e4",
+    "reason": "Reviewed texture snapshot data and declarations only; texture decoding and cache-key contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/input/gamepad_devices.hpp": {
+    "sha256": "6a81c9db31625b65cd15aaa1636013842234f03bf457dc2276e62f5381ef997e",
+    "reason": "Reviewed controller data and declarations only; renderer/UI controller contracts exercise device snapshots, info, and mapping-file behavior through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/install/executable_preparation.hpp": {
+    "sha256": "12a68fbbad5261284c0293c7e649c4ffbc078fb59d96a4668ff7e453af1575df",
+    "reason": "Reviewed the executable-preparation declaration and callback default only; installer.cpp is the caller, no direct preparation contract was found, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/install/game_identity.hpp": {
+    "sha256": "d1767a6f4fc0efd38bfe6f8200453a1e020382f6e20c8078d18a391decb87a64",
+    "reason": "Reviewed identity strings and hashes only; they are inline constant data consumed by installer/setup code, with no executable function body or standalone behavior claimed."
+  },
+  "profiles/mhp3rd/host/install/user_data.hpp": {
+    "sha256": "b7b6b74716e13e2dd092e817a67c7cc934bf123b2f92caac911c19a0ca59017f",
+    "reason": "Reviewed path constants, data types, defaults, and declarations only; data-directory contracts exercise portable-path selection and the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/kernel/load_trace.hpp": {
+    "sha256": "f449852521dc7bb327054ff89edeebcf7125bad24f29132be8bb510eb9f43a71",
+    "reason": "Reviewed trace declarations and data types only; kernel/HLE call sites use the out-of-line implementation, but no direct load-trace contract was found and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/mhp3rd_profile.hpp": {
+    "sha256": "b66495d280977fe9264cb9976e2711a540ed4562a8f3f7dd43d4bfbd726fa8d4",
+    "reason": "Reviewed profile address constants and declarations only; the code-patch contract checks an overlay-slot constant, while profile installation behavior remains subject to the normal diff gate and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/mods/mod_import.hpp": {
+    "sha256": "009d669ae59dc6cfd85c86b1a6980f7f5b9e7d6e7fd8ef652a9bc290cd3e6815",
+    "reason": "Reviewed import result/data types and declarations only; mod-import contracts exercise the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/mods/mod_ini.hpp": {
+    "sha256": "5403f0bacaf773be30256c7a923df59233b5a80544bf32fe365ebd7582e69507",
+    "reason": "Reviewed INI types and declarations only; mod-format contracts exercise parsing and lookup through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/movie/avc_decoder.hpp": {
+    "sha256": "728b6dd0b014297ab704ce95c58c1d68fd5c989e8a0710e3c023cd803b0e53a0",
+    "reason": "Reviewed picture data and decoder declarations only; media contracts exercise the out-of-line decoder interface, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/overlay_module.hpp": {
+    "sha256": "21c0aefcac33c6f56faea5c9b80ff8b8e5ab775f2b4c73aa866108f3402cd94e",
+    "reason": "Reviewed ABI constants, metadata type, and exported declarations only; generated overlay code supplies the implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/overlays.hpp": {
+    "sha256": "7f50afd28136a4be00965a0f854ea593ea66aa237047a9d264a34164e92e3a7f",
+    "reason": "Reviewed the overlay-support declarations only; HLE/profile call sites use the out-of-line loader, no direct overlay contract was found, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/platform/android_fatal.hpp": {
+    "sha256": "3432c8547e335c00dd83376448cdb4b5834bb50f20770251cde93e2e1fcd72ac",
+    "reason": "Reviewed saved-log data and function declarations only; Android fatal-log contracts exercise the out-of-line host implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/platform/android_performance.hpp": {
+    "sha256": "4210ef04605dcbd28b331ec84e3e1085ec2b9b1e061911427e415a7f3dac2bb8",
+    "reason": "Reviewed the frame-work reporting declaration only; its Android-specific implementation is called from frame statistics, no direct contract was found, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/platform/utf8_path.hpp": {
+    "sha256": "986780c42734b3d8eb62fbef21948ab9cdc4a0eee5f5e6814fcc47db4bf3c2fe",
+    "reason": "Reviewed conversion declarations only; path and menu-font contracts exercise the out-of-line conversions, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/save_data/param_sfo.hpp": {
+    "sha256": "11f4cb40cf3025b602f050c85eebeb510021b8aff959f7b7c71ed9b5bbaf367f",
+    "reason": "Reviewed entry data and PARAM.SFO declarations only; savedata contracts exercise parsing, serialization, and lookup through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/save_data/savedata_crypto.hpp": {
+    "sha256": "32bf165b4ca6175cce324824847ec5dfcd14d759931b0b8174968498f923bef0",
+    "reason": "Reviewed crypto mode/constants and function declarations only; savedata contracts exercise hashing, encryption, decryption, and verification through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/save_data/savedata_store.hpp": {
+    "sha256": "231377bab9de407a4b05821c06599643cf2d0f33ffb8cf53610d5ed0955be5ee",
+    "reason": "Reviewed save data types and declarations only; savedata/path contracts exercise storage, loading, writing, and deletion through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/ui/bindings_editor.hpp": {
+    "sha256": "7fb2ed20a693de19bb1fb9914232ddacb48b2581e69aaf58bc2d79e968a5deb7",
+    "reason": "Reviewed UI declarations only; renderer/UI contracts exercise binding editing, focus, summaries, conflicts, and capture prompts through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/ui/debug_screen.hpp": {
+    "sha256": "f7d7b6f9c060309978755fc123429783fc87e33a67f5b05f8d52a584a5de2617",
+    "reason": "Reviewed debug-page declarations only; the menu is the caller, no direct debug-screen contract was found, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/ui/font_menu.hpp": {
+    "sha256": "ccd3d733fa1e877b85e312c6c7bdec3ffb9988e6b87a2c7383a7485709404294",
+    "reason": "Reviewed font-menu declarations only; renderer/UI contracts exercise font rows and list selection through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/ui/text_input.hpp": {
+    "sha256": "71693fd504edd4dd4b91def660f1f15bcbd67882e4ac555b31cea5de932150c0",
+    "reason": "Reviewed request/callback types and declarations only; renderer/UI contracts exercise keyboard input, filtering, acceptance, and cancellation through the out-of-line implementation, and no executable header body is exempted."
+  },
+  "profiles/mhp3rd/host/gpu/vulkan_renderer.hpp": {
+    "sha256": "f6357264aaa10dd9cbb14f3016057a7151f91ff1a5704b679cf13b898f5a4a6b",
+    "reason": "The implicit RendererConfig constructor initializes the default title, which the renderer UI contract checks through the SDL window. LLVM emits no standalone header mapping for that initializer. The header remains unmeasured and receives no coverage credit."
+  }
+}
