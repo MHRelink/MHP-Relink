@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packs an APK of Yakumo for arm64-v8a without Gradle, from a build
-# configured with the NDK toolchain and -DMHP3RD_ANDROID_APP=ON. It carries
-# no game data: the player's disc image is installed on the device.
+# configured with the NDK toolchain and -DMHP3RD_ANDROID_APP=ON. The player
+# installs the disc image on the device.
 # scripts/release_android.sh uses it for releases; on its own it makes test
 # builds.
 #
@@ -115,6 +115,28 @@ if [[ -n "${FONT_DIR:-}" ]]; then
 fi
 if [[ -n "${P2G_BUILD_DIR:-}" ]]; then
     cp "$p2g/../THIRD_PARTY_NOTICES.md" "$work/assets/licenses/P2G-THIRD_PARTY_NOTICES.md"
+
+    # Local dual builds only. Never copy a whole save tree from a player's backup.
+    p3_save=ms0/PSP/SAVEDATA/ULJM05800QST
+    if [[ -d "$here/../default-data/$p3_save" ]]; then
+        quests="$work/assets/p3-default/$p3_save"
+        mkdir -p "$quests"
+        cp "$here/../default-data/$p3_save/"{ICON0.PNG,MHP3RD.BIN,PARAM.SFO,PIC1.PNG} "$quests/"
+        # Startup skips ZIP import repair. Require the verified 100-quest pair.
+        checksum=(sha256sum)
+        if ! command -v sha256sum >/dev/null; then checksum=(shasum -a 256); fi
+        (cd "$quests" && "${checksum[@]}" -c -) <<'EOF'
+605f2347fe45eb5f85c2069c82bcc8666c84d20529b346d3e76126160afaf30d  MHP3RD.BIN
+b1c16e7be363583cf0ef6de586f368f4bb1d652b2f0a19033aac07ff970f33f9  PARAM.SFO
+EOF
+    fi
+    p2g_save=ms0/PSP/SAVEDATA/ULJM05500
+    if [[ -d "$p2g/../default-data/$p2g_save" ]]; then
+        defaults="$work/assets/p2g-default"
+        mkdir -p "$defaults/$p2g_save" "$defaults/cheats"
+        cp "$p2g/../default-data/$p2g_save/"{ICON0.PNG,MHP2NDG.BIN,PARAM.SFO,PIC1.PNG} "$defaults/$p2g_save/"
+        cp "$p2g/../default-data/cheats/ULJM05500.ini" "$defaults/cheats/"
+    fi
 fi
 if [[ -n "${DEVICE_TEST_PACKAGE:-}" ]]; then
     [[ "${DEBUGGABLE:-}" == 1 ]] || { echo "device tests require DEBUGGABLE=1" >&2; exit 1; }
@@ -131,7 +153,6 @@ if [[ -n "${DEVICE_TEST_PACKAGE:-}" ]]; then
         "${observation_args[@]}" \
         --contract "$work/assets/device-testing.json"
 fi
-assets=(-A "$work/assets")
 "$build_tools/aapt2" compile --no-crunch --dir "$res" -o "$work/res.zip"
 # The last dual-game APK before this source import had versionCode 711.
 version_name="${VERSION_NAME:-$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo 0.0)}"
@@ -146,7 +167,7 @@ if [[ ! "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] || (( version_code > 2100000000 
 fi
 "$build_tools/aapt2" link -I "$android_jar" --manifest "$manifest" \
     --min-sdk-version "$min_sdk" --target-sdk-version 35 --version-name "$version_name" \
-    --version-code "$version_code" ${DEBUGGABLE:+--debug-mode} "${assets[@]}" -o "$work/unsigned.apk" \
+    --version-code "$version_code" ${DEBUGGABLE:+--debug-mode} -o "$work/unsigned.apk" \
     "$work/res.zip"
 
 echo "adding native libraries"
@@ -162,10 +183,12 @@ fi
 if [[ -n "$overlay_limit" ]]; then overlays=("${overlays[@]:0:$overlay_limit}"); fi
 cp "${overlays[@]}" "$lib/"
 strip="$(ls -d "$ANDROID_NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip | head -1)"
-"$strip" --strip-unneeded "$lib"/*.so
+# All 355 overlay paths together can exceed the Windows command-line limit.
+printf '%s\0' "$lib"/*.so | xargs -0 -n 64 "$strip" --strip-unneeded
 # extractNativeLibs is on, so the libraries may be compressed: the package
 # manager unpacks them at install time.
-(cd "$work" && cp dex/classes.dex . && zip -q unsigned.apk classes.dex && zip -q -D -r -9 unsigned.apk lib)
+# zip keeps asset paths slash-separated even when Windows aapt2 would write backslashes.
+(cd "$work" && cp dex/classes.dex . && zip -q -D -r unsigned.apk classes.dex assets && zip -q -D -r -9 unsigned.apk lib)
 
 echo "aligning"
 "$build_tools/zipalign" -f -P 16 4 "$work/unsigned.apk" "$work/aligned.apk"

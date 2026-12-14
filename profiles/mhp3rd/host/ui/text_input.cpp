@@ -150,7 +150,11 @@ bool allowed(char32_t c) {
 }
 
 bool steam_keyboard_available() {
+#if defined(__ANDROID__) && !defined(MHP_PHONE_IME)
+    return false;
+#else
     return SDL_HasScreenKeyboardSupport();
+#endif
 }
 
 // The whole grid for the current page: four rows of characters and a row of
@@ -172,8 +176,8 @@ char32_t key_char(const Key &key) {
     return keyboard().shift != ShiftState::Off ? key.upper : key.lower;
 }
 
-// Starts SDL text input for typed characters, without letting SDL bring up
-// a system keyboard over ours unless the player asked for Steam's.
+// Starts SDL text input. Android also asks SDL to show the phone IME, while
+// desktop keeps the custom grid as the only on-screen keyboard.
 void start_system_text_input(bool show_screen_keyboard) {
     Keyboard &k = keyboard();
     SDL_Window *window = Layer::get().renderer().window();
@@ -206,7 +210,12 @@ void begin(TextInputRequest request, TextInputDone on_done, bool over_game) {
     k.cursor = k.text.size();
     k.opened = Clock::now();
     if (const char *hint = SDL_GetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD)) k.saved_screen_keyboard_hint = hint;
+#if defined(__ANDROID__) && defined(MHP_PHONE_IME)
+    // Let Android's IME handle composition and candidate selection by default.
+    start_system_text_input(true);
+#else
     start_system_text_input(false);
+#endif
 }
 
 void finish(bool confirmed) {
@@ -341,7 +350,11 @@ const char *action_label(KeyKind kind) {
     case KeyKind::Delete:
         return "Delete";
     case KeyKind::SteamKeyboard:
+#if defined(__ANDROID__) && defined(MHP_PHONE_IME)
+        return "Phone IME";
+#else
         return "Steam";
+#endif
     case KeyKind::Cancel:
         return "Cancel";
     case KeyKind::Ok:
@@ -357,7 +370,7 @@ void handle_keys(const std::vector<Row> &rows) {
     Layer &layer = Layer::get();
     ImGuiIO &io = ImGui::GetIO();
 
-    // Typed text: from a physical keyboard, Steam's keyboard or a script.
+    // Typed text: from a physical keyboard, the phone IME or a script.
     for (const ImWchar c : io.InputQueueCharacters) {
         if (c >= 0x20 && c != 0x7F) type(static_cast<char32_t>(c));
     }

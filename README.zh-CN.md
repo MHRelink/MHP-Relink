@@ -26,7 +26,7 @@ ctest --test-dir out/tests --output-on-failure
 python -B -m unittest discover -s scripts/ci -p 'test_*.py'
 ```
 
-安卓双游戏版本需使用相同的 NDK、SDL3 和 ABI 分别构建两个配置，再设置 `P2G_BUILD_DIR`，按[安卓打包说明](profiles/mhp3rd/packaging/android/README.md)操作。源码包不含预置存档或金手指。
+安卓双游戏版本需使用相同的 NDK、SDL3 和 ABI 分别构建两个配置，再设置 `P2G_BUILD_DIR`，按[安卓打包说明](profiles/mhp3rd/packaging/android/README.md)操作。源码包不含预置存档或金手指。本地双游戏包可内置 P3 配信，启动 P3 时仅在 `ULJM05800QST` 目录不存在时写入，保留已有配信和 `ULJM05800` 角色存档。两款 Android 游戏的文本输入都会调用手机输入法，原有手柄键盘仍可回退使用。P3 和 P2G 的输入法开关分别是 `MHP3RD_PHONE_IME` 与 `MHP2G_PHONE_IME`，修改或关闭其中一项不会改变另一款游戏。
 
 ## 许可
 

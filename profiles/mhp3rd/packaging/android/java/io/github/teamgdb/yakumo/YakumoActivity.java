@@ -35,6 +35,7 @@ import org.libsdl.app.SDLActivity;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -320,6 +321,51 @@ public class YakumoActivity extends SDLActivity {
     static final String GAME_PROCESS = "gameProcess";
 
     protected boolean isP2g() { return false; }
+
+    interface AssetSource { InputStream open(String name) throws IOException; }
+
+    // Each signed save is one unit. Never fill gaps in a player's existing directory.
+    static void seedSave(Path root, AssetSource assets, String id, String dataFile) throws IOException {
+        String folder = "ms0/PSP/SAVEDATA/" + id;
+        Path save = root.resolve(folder);
+        if (Files.exists(save)) return;
+        Files.createDirectories(save.getParent());
+        Path staging = Files.createTempDirectory(save.getParent(), ".quests-");
+        String[] names = {"ICON0.PNG", dataFile, "PARAM.SFO", "PIC1.PNG"};
+        try {
+            for (String name : names) {
+                try (InputStream in = assets.open(folder + "/" + name)) {
+                    Files.copy(in, staging.resolve(name));
+                }
+            }
+            Files.move(staging, save);
+        } catch (FileAlreadyExistsException ignored) {
+            // Keep the complete directory already in place.
+        } finally {
+            for (String name : names) Files.deleteIfExists(staging.resolve(name));
+            Files.deleteIfExists(staging);
+        }
+    }
+
+    void seedDefaults(Path root, AssetSource assets) throws IOException {
+        seedSave(root, assets, "ULJM05800QST", "MHP3RD.BIN");
+    }
+
+    void seedDefaultsIfBundled() throws IOException {
+        String prefix = isP2g() ? "p2g-default" : "p3-default";
+        String[] files = getAssets().list(prefix);
+        if (files != null && files.length > 0)
+            seedDefaults(getFilesDir().toPath(), name -> getAssets().open(prefix + "/" + name));
+    }
+
+    @Override public void loadLibraries() {
+        try {
+            seedDefaultsIfBundled();
+        } catch (IOException e) {
+            throw new IllegalStateException("无法安装 " + (isP2g() ? "P2G" : "P3") + " 预置数据", e);
+        }
+        super.loadLibraries();
+    }
 
     /** SDL finishes the activity when the game thread returns. The launcher owns the next start. */
     public static void relaunch() {

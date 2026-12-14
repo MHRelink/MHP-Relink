@@ -143,30 +143,52 @@ public class DualLauncherTest {
     }
 
     @Test public void noBundledDefaultsLeavesThePlayerDirectoryEmpty() throws Exception {
-        var game = Robolectric.buildActivity(P2gActivity.class).get();
+        for (var game : new YakumoActivity[]{Robolectric.buildActivity(YakumoActivity.class).get(),
+                Robolectric.buildActivity(P2gActivity.class).get()}) {
+            game.seedDefaultsIfBundled();
+            Path root = game.getFilesDir().toPath();
+            assertFalse(Files.exists(root.resolve("cheats")));
+            assertFalse(Files.exists(root.resolve("ms0")));
+        }
+    }
+
+    @Test public void p3SeedsOnlyMissingQuestsAlongsideExistingCharacters() throws Exception {
+        var game = Robolectric.buildActivity(YakumoActivity.class).get();
         Path root = game.getFilesDir().toPath();
-        game.seedDefaultsIfBundled();
-        assertFalse(Files.exists(root.resolve("cheats/ULJM05500.ini")));
-        assertFalse(Files.exists(root.resolve("ms0/PSP/SAVEDATA/ULJM05500")));
+        Path saves = root.resolve("ms0/PSP/SAVEDATA");
+        Path character = Files.createDirectories(saves.resolve("ULJM05800")).resolve("MHP3RD.BIN");
+        Files.write(character, new byte[]{7});
+        Path quests = saves.resolve("ULJM05800QST");
+        game.seedDefaults(root, name -> {
+            assertTrue(name.startsWith("ms0/PSP/SAVEDATA/ULJM05800QST/"));
+            return new ByteArrayInputStream(new byte[]{1});
+        });
+        for (String file : new String[]{"ICON0.PNG", "MHP3RD.BIN", "PARAM.SFO", "PIC1.PNG"})
+            assertArrayEquals(new byte[]{1}, Files.readAllBytes(quests.resolve(file)));
+        assertArrayEquals(new byte[]{7}, Files.readAllBytes(character));
+        Files.delete(quests.resolve("PARAM.SFO"));
+        game.seedDefaults(root, name -> { throw new AssertionError(name); });
+        assertFalse(Files.exists(quests.resolve("PARAM.SFO")));
     }
 
     @Test public void seedInstallsWholeSaveOnceAndPreservesPlayerFiles() throws Exception {
-        Path root = Files.createTempDirectory(Robolectric.buildActivity(P2gActivity.class).get().getCacheDir().toPath(), "seed");
+        var game = Robolectric.buildActivity(P2gActivity.class).get();
+        Path root = game.getFilesDir().toPath();
         Path save = root.resolve("ms0/PSP/SAVEDATA/ULJM05500");
         Path ini = root.resolve("cheats/ULJM05500.ini");
         P2gActivity.AssetSource sample = name -> new ByteArrayInputStream(new byte[]{1});
-        assertThrows(IOException.class, () -> P2gActivity.seedDefaults(root, name -> {
+        assertThrows(IOException.class, () -> game.seedDefaults(root, name -> {
             if (name.endsWith("PARAM.SFO")) throw new IOException("interrupted");
             return sample.open(name);
         }));
         assertFalse(Files.exists(save));
-        P2gActivity.seedDefaults(root, sample);
+        game.seedDefaults(root, sample);
         assertTrue(Files.isRegularFile(save.resolve("PARAM.SFO")));
         assertTrue(Files.isRegularFile(save.resolve("MHP2NDG.BIN")));
         Files.write(ini, new byte[]{2});
         Files.write(save.resolve("MHP2NDG.BIN"), new byte[]{3});
         Files.delete(save.resolve("PARAM.SFO"));
-        P2gActivity.seedDefaults(root, sample);
+        game.seedDefaults(root, sample);
         assertArrayEquals(new byte[]{2}, Files.readAllBytes(ini));
         assertArrayEquals(new byte[]{3}, Files.readAllBytes(save.resolve("MHP2NDG.BIN")));
         assertFalse(Files.exists(save.resolve("PARAM.SFO")));

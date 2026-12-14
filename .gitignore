@@ -38,6 +38,8 @@ cmake-build-*/
 # Local packages and archives
 *.apk
 *.aab
+*.dmg
+*.flatpak
 *.zip
 *.7z
 *.rar
@@ -62,6 +64,11 @@ ms0/
 *.sfo
 *.ini
 SAVEDATA/
+ULJM05500/
+ULJM05800/
+ULJM05800QST/
+ICON0.PNG
+PIC1.PNG
 *.ELF
 *.elf
 *.iso
@@ -85,14 +92,19 @@ SAVEDATA/
 # AOT corpora and packaged user data are derived from the owner's game files.
 /profiles/*/generated/
 /profiles/*/overlays/
-/profiles/*/packaging/default-data/
+default-data/
+p3-default/
+p2g-default/
 /generated/
 /overlays/
 /game/
 /data/
 /cheats/
 /recompiled/
-/generated_unit_*.cpp
+generated_unit_*.cpp
+generated_registry.cpp
+generated_manifest.cpp
+recomp_units.hpp
 
 # Local dumps next to the repository root
 /dump/
@@ -139,6 +151,7 @@ __pycache__/
 *.p12
 *.pfx
 *.key
+*.keys
 *.pem
 key.env
 .env

@@ -565,7 +565,7 @@ need gameplay verification.
 
 ## On-screen keyboard
 
-When the game asks for text (the hunter's name at character creation), Yakumo opens its own keyboard over the game. It works with a gamepad alone, and a physical keyboard types into it at the same time; the mouse can click its keys.
+When the game asks for text (the hunter's name at character creation), Yakumo opens its own keyboard over the game. On Android, the phone's input method opens automatically for Chinese and other Unicode text, including composition and candidate selection; the built-in gamepad keyboard remains the fallback. On desktop, a physical keyboard types into the built-in keyboard at the same time, and the mouse can click its keys.
 
 | Gamepad | Keyboard | Action |
 | --- | --- | --- |
@@ -583,11 +583,11 @@ The keys *Shift*, *#+=*, *Space*, *Delete*, *Cancel* and *OK* sit in the bottom 
 
 The game keeps running behind the keyboard, as it does behind the PSP's: it keeps polling the keyboard and playing sound, and its animations go on. It reads a neutral pad until the keyboard closes, and buttons still held then reach it only after they are released. The game blanks its screen while the PSP's keyboard would cover it, so the window keeps the frame from just before the keyboard opened, dimmed. The in-game menu does not open over the keyboard.
 
-Where SDL reports a system on-screen keyboard (such as Steam's in Big Picture or Game Mode), a *Steam* key appears in the bottom row and asks for it; what it types goes into the field like a physical keyboard. The built-in keyboard always works without it.
+On Android, the bottom-row *Phone IME* action can reopen the phone input method if it was dismissed. On desktop, where SDL reports a system on-screen keyboard (such as Steam's in Big Picture or Game Mode), a *Steam* key appears instead; what it types goes into the field like a physical keyboard. The built-in keyboard always remains available.
 
 OK hands the text to the game as the PSP's keyboard would: UTF-16 in the field's output buffer, the field result *changed*, and the dialog status moving from visible to quit. Cancel leaves the buffer alone and reports *cancelled*; the game then keeps the name it had.
 
-The menu's text fields (*Hunter Name*, *Server*, *Nickname*) open the same keyboard when a gamepad activates them; with a keyboard or the mouse they are edited in place.
+The menu's text fields (*Hunter Name*, *Server*, *Nickname*) open the same keyboard when a gamepad activates them; with a keyboard or the mouse they are edited in place. On Android, the phone input method is also active while this keyboard is open.
 
 ## In-game menu
 
@@ -963,7 +963,7 @@ Yakumo never deletes a save: an import moves the save it replaces to `ms0/PSP/SA
 
 ### Downloadable content
 
-The game keeps downloaded quests and equipment in the `ULJM05800QST` save folder and reads it through the save-data utility, like an ordinary save (AUTOLOAD of `ULJM05800QST` / `MHP3RD.BIN`). The download servers are long gone, so the in-game download mode's network side stays unimplemented. To use DLC you already have, import your `ULJM05800QST` folder from the menu (or copy it into `ms0/PSP/SAVEDATA/`), then open the game's download menu to install the quests. The project does not host, bundle or link to DLC files.
+The game keeps downloaded quests and equipment in the `ULJM05800QST` save folder and reads it through the save-data utility, like an ordinary save (AUTOLOAD of `ULJM05800QST` / `MHP3RD.BIN`). The download servers are long gone, so the in-game download mode's network side stays unimplemented. To use DLC you already have, import your `ULJM05800QST` folder from the menu (or copy it into `ms0/PSP/SAVEDATA/`), then open the game's download menu to install the quests. Public builds contain no DLC files. A [local dual-game Android build](packaging/android/README.md) can install the quest folder automatically on first launch without touching character data.
 
 This release (`NPJB-40001`) asks for the original PSP release's folder names (`ULJM05800`), and the key it passes is the PSP release's: a downloaded-quest folder written by a PSP running `ULJM-05800` passes every check with it and decrypts. The two releases therefore share one save format, and saves should move between them in both directions; a save from this release has not yet been loaded on a PSP. When there is no save of its own, the game also looks for saves of *Monster Hunter Portable 2nd G* (`ULJM05500`) and *Monster Hunter Diary: Poka Poka Airu Village* (`ULJM05710`); those would be read from `ms0` the same way, which has not been tried.
 

@@ -338,6 +338,10 @@ if(MHP3RD_ANDROID_APP)
         host/platform/android_fatal.cpp)
     target_sources(Yakumo PRIVATE host/platform/android_display.cpp)
     target_compile_definitions(Yakumo PRIVATE MHP3RD_ANDROID_APP=1)
+    option(MHP3RD_PHONE_IME "Offer the Android input method for text entry" ON)
+    if(MHP3RD_PHONE_IME)
+        target_compile_definitions(Yakumo PRIVATE MHP_PHONE_IME=1)
+    endif()
     set_target_properties(Yakumo PROPERTIES
         OUTPUT_NAME main
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

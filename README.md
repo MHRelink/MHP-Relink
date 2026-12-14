@@ -26,7 +26,7 @@ ctest --test-dir out/tests --output-on-failure
 python -B -m unittest discover -s scripts/ci -p 'test_*.py'
 ```
 
-For an Android dual-game build, use the same NDK, SDL3 and ABI for both profiles, then set `P2G_BUILD_DIR` when running the [Android packer](profiles/mhp3rd/packaging/android/README.md). The source package has no bundled save or cheat data.
+For an Android dual-game build, use the same NDK, SDL3 and ABI for both profiles, then set `P2G_BUILD_DIR` when running the [Android packer](profiles/mhp3rd/packaging/android/README.md). The source package has no bundled save or cheat data. Local dual builds can seed P3 quests on launch when `ULJM05800QST` is absent, leaving existing quests and characters untouched.
 
 ## License
 

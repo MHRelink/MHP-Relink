@@ -9,6 +9,7 @@
 // entering text with a gamepad alone. A physical keyboard types into it at the
 // same time, and the mouse can click its keys.
 //
+// Android: the phone IME opens automatically and the grid remains as a fallback.
 // Gamepad: the D-pad or left stick moves over the keys, confirm types the key,
 // back deletes, the left face button is Shift (once, then Caps, then off), the
 // top face button types a space, Select/View switches to the symbols page,
